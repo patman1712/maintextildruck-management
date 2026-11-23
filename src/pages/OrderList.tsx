@@ -1,7 +1,91 @@
-import { useAppStore, Order, OrderSteps } from "@/store";
-import { Folder, Search, Filter, Calendar, User, Eye, Printer, MoreHorizontal, Settings, CheckCircle, FileText, Edit, PenTool, Archive, Share2, XCircle, Info, RefreshCw, X, DownloadCloud, ShoppingCart } from "lucide-react";
+import { useAppStore, Order, OrderItem, OrderSteps } from "@/store";
+import { Folder, Search, Filter, Calendar, User, Eye, Printer, MoreHorizontal, Settings, CheckCircle, FileText, Edit, PenTool, Archive, Share2, XCircle, Info, RefreshCw, X, DownloadCloud, ShoppingCart, Package, PackageCheck, Truck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+
+type WareStatus = {
+    label: string;
+    title: string;
+    pillClass: string;
+    iconClass: string;
+    Icon: any;
+    total: number;
+    received: number;
+    ordered: number;
+    pending: number;
+};
+
+// Warenstatus eines Auftrags anhand der Artikel-Status ableiten
+function getWareStatus(items?: OrderItem[]): WareStatus | null {
+    const list = items || [];
+    if (list.length === 0) return null;
+
+    const total = list.length;
+    const received = list.filter(i => i.status === 'received').length;
+    const ordered = list.filter(i => i.status === 'ordered').length;
+    const pending = total - received - ordered;
+
+    if (received === total) {
+        return {
+            label: 'Alle Waren erhalten',
+            title: `Alle ${total} Artikel erhalten`,
+            pillClass: 'bg-green-50 text-green-700 border-green-200',
+            iconClass: 'text-green-600',
+            Icon: PackageCheck,
+            total, received, ordered, pending
+        };
+    }
+    if (received > 0) {
+        return {
+            label: `Teilweise erhalten (${received}/${total})`,
+            title: `${received} von ${total} Artikeln erhalten – Rest noch offen`,
+            pillClass: 'bg-blue-50 text-blue-700 border-blue-200',
+            iconClass: 'text-blue-600',
+            Icon: Truck,
+            total, received, ordered, pending
+        };
+    }
+    if (ordered > 0) {
+        return {
+            label: `Bestellt (${ordered}/${total})`,
+            title: `${ordered} von ${total} Artikeln bestellt – noch nichts erhalten`,
+            pillClass: 'bg-amber-50 text-amber-700 border-amber-200',
+            iconClass: 'text-amber-600',
+            Icon: ShoppingCart,
+            total, received, ordered, pending
+        };
+    }
+    return {
+        label: 'Noch nicht bestellt',
+        title: `Keiner der ${total} Artikel wurde bestellt`,
+        pillClass: 'bg-red-50 text-red-700 border-red-200',
+        iconClass: 'text-red-600',
+        Icon: Package,
+        total, received, ordered, pending
+    };
+}
+
+function WareStatusIndicator({ items }: { items?: OrderItem[] }) {
+    const status = getWareStatus(items);
+    if (!status) return <span className="text-sm text-gray-300">—</span>;
+
+    const { Icon, total, received, ordered, pending } = status;
+    const pct = (n: number) => `${(n / total) * 100}%`;
+
+    return (
+        <div className="flex flex-col gap-1" title={status.title}>
+            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${status.pillClass}`}>
+                <Icon size={12} className={status.iconClass} />
+                {status.label}
+            </span>
+            <div className="flex h-1.5 w-24 overflow-hidden rounded-full bg-gray-100">
+                {received > 0 && <span className="bg-green-500" style={{ width: pct(received) }} />}
+                {ordered > 0 && <span className="bg-amber-400" style={{ width: pct(ordered) }} />}
+                {pending > 0 && <span className="bg-red-400" style={{ width: pct(pending) }} />}
+            </div>
+        </div>
+    );
+}
 
 export default function OrderList({ filter, source }: { filter?: "active" | "completed", source?: "manual" | "online" }) {
   const navigate = useNavigate();
@@ -678,6 +762,7 @@ export default function OrderList({ filter, source }: { filter?: "active" | "com
                   <Printer size={12} /> DTF Druck
                 </th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Mitarbeiter</th>
+                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Waren</th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fortschritt</th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
                 <th scope="col" className="relative px-6 py-3">
@@ -803,6 +888,9 @@ export default function OrderList({ filter, source }: { filter?: "active" | "com
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
+                      <WareStatusIndicator items={order.orderItems} />
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
                       <div className="flex flex-col items-start gap-2">
                         <div className="flex space-x-2">
                          <StepButton 
@@ -925,7 +1013,7 @@ export default function OrderList({ filter, source }: { filter?: "active" | "com
                 ))
               ) : (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
+                  <td colSpan={showInvoiceMeta ? 10 : 9} className="px-6 py-12 text-center text-gray-500">
                     Keine Aufträge gefunden
                   </td>
                 </tr>
