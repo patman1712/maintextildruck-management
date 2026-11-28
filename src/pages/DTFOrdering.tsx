@@ -105,7 +105,24 @@ export default function DTFOrdering() {
 
   // Extract all available print files
   // Extract all available print files from ALL orders
-  const allFilesRaw = orders.flatMap(order => 
+  const awaitingApproval = (order: typeof orders[number]) =>
+    Boolean(order.approvalToken && order.approvalStatus !== 'approved');
+  const awaitingApprovalFileUrls = new Set(
+    orders
+      .filter(awaitingApproval)
+      .flatMap(order => (order.files || [])
+        .filter(f => f.type === 'print' && f.url)
+        .map(f => String(f.url)))
+  );
+
+  useEffect(() => {
+    setSelectedFiles(prev => prev.filter(file => {
+      const sourceOrder = orders.find(order => order.id === file.orderId);
+      return !(sourceOrder && awaitingApproval(sourceOrder)) && !awaitingApprovalFileUrls.has(file.url);
+    }));
+  }, [orders]);
+
+  const allFilesRaw = orders.filter(order => !awaitingApproval(order)).flatMap(order =>
     (order.files || [])
       .filter(f => f.type === 'print')
       .map(f => ({
@@ -142,6 +159,7 @@ export default function DTFOrdering() {
   // 1. Regular Orders
   const regularOrders = orders
     .filter(o => o.id !== 'inventory-manual' && o.id !== 'dtf-manual-queue')
+    .filter(o => !awaitingApproval(o))
     .filter(o => o.status !== 'completed' && o.status !== 'cancelled' && o.status !== 'archived')
     .filter(o => {
         // Check if there are ANY print files that are NOT yet ordered
@@ -165,7 +183,7 @@ export default function DTFOrdering() {
       
       (mOrder.files || []).forEach((f: any) => {
            // Filter out ordered files
-           if (f.type === 'print' && f.status !== 'ordered') {
+           if (f.type === 'print' && f.status !== 'ordered' && !awaitingApprovalFileUrls.has(String(f.url || ''))) {
                const ref = f.reference || (mOrder.id === 'dtf-manual-queue' ? 'Manueller Upload' : 'Unbekannt');
                if (!filesByRef[ref]) filesByRef[ref] = [];
                filesByRef[ref].push(f);
@@ -1340,7 +1358,9 @@ export default function DTFOrdering() {
                                                         <p className="text-sm text-gray-500 italic pl-8">Keine Artikel gefunden.</p>
                                                     )}
                                                     {products.map(product => {
-                                                        const printFiles = (product.files || []).filter((f: any) => f.type === 'print');
+                                                        const printFiles = (product.files || []).filter((f: any) =>
+                                                            f.type === 'print' && !awaitingApprovalFileUrls.has(String(f.file_url || f.url || ''))
+                                                        );
                                                         if (printFiles.length === 0) return null; // Skip products without print files? Or show them?
                                                         // User said "zeige bei den kunden nur druckdaten an".
                                                         // If I hide the product, it's cleaner.

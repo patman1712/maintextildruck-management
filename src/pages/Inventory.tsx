@@ -667,6 +667,9 @@ function OrdersTab({ showCompleted }: { showCompleted: boolean }) {
         // Exception: manual inventory order might be archived but contain active items, so we check it
         if (order.status === 'archived' && !showCompleted && order.id !== 'inventory-manual') return;
 
+        // Orders with an approval link stay out of purchasing until the customer approves.
+        if (order.approvalToken && order.approvalStatus !== 'approved') return;
+
         // Skip unpaid "vorkasse" orders
         if (order.paymentMethod?.toLowerCase() === 'vorkasse' && order.paymentStatus !== 'paid') return;
 

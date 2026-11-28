@@ -134,8 +134,6 @@ export const generateOrderConfirmationBuffer = async (orderId: string): Promise<
       companyY += 4;
     }
     companyY += 4;
-    doc.text(`Auftrags-Nr. ${order.order_number || ''}`, companyX, companyY);
-    companyY += 4;
     doc.text(`Auftragsdatum ${new Date(order.created_at).toLocaleDateString('de-DE')}`, companyX, companyY);
     companyY += 4;
     if (order.deadline) {
@@ -189,7 +187,8 @@ export const generateOrderConfirmationBuffer = async (orderId: string): Promise<
     doc.text('Auftragsbestätigung', 20, titleY);
     doc.setFont(baseFont, 'normal');
     doc.setFontSize(10);
-    let y = titleY + 11;
+    doc.text(`Auftrags-Nr.: ${order.order_number || order.id}`, 20, titleY + 7);
+    let y = titleY + 18;
 
     // ---- Tabellen-Helfer ----
     const colPos = 20;

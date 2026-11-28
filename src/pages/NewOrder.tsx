@@ -31,6 +31,7 @@ export default function NewOrder() {
   const addCustomer = useAppStore((state) => state.addCustomer);
   const users = useAppStore((state) => state.users);
   const fetchUsers = useAppStore((state) => state.fetchUsers);
+  const fetchData = useAppStore((state) => state.fetchData);
 
   useEffect(() => {
     fetchUsers();
@@ -550,6 +551,7 @@ export default function NewOrder() {
   };
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [createApprovalLink, setCreateApprovalLink] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -662,6 +664,28 @@ export default function NewOrder() {
                     price: item.price === '' ? 0 : Number(item.price),
                     discountPercent: item.discountPercent || 0
                 });
+            }
+        }
+
+        if (createApprovalLink) {
+            try {
+                const tokenResponse = await fetch(`/api/orders/${newOrder.id}/generate-token`, { method: 'POST' });
+                const tokenData = await tokenResponse.json();
+                if (!tokenResponse.ok || !tokenData.success || !tokenData.token) {
+                    throw new Error(tokenData.error || 'Freigabe-Link konnte nicht erstellt werden.');
+                }
+
+                const approvalUrl = `${window.location.origin}/proof/${tokenData.token}`;
+                try {
+                    await navigator.clipboard.writeText(approvalUrl);
+                    alert('Auftrag angelegt. Der Freigabe-Link wurde in die Zwischenablage kopiert.');
+                } catch {
+                    window.prompt('Auftrag angelegt. Bitte den Freigabe-Link kopieren:', approvalUrl);
+                }
+                await fetchData();
+            } catch (linkError) {
+                console.error('Freigabe-Link konnte nicht erstellt werden:', linkError);
+                alert('Der Auftrag wurde angelegt, aber der Freigabe-Link konnte nicht erstellt werden.');
             }
         }
 
@@ -2045,6 +2069,20 @@ export default function NewOrder() {
             onChange={(e) => setDescription(e.target.value)}
           ></textarea>
         </div>
+
+        <label className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-1 h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-500"
+            checked={createApprovalLink}
+            onChange={(e) => setCreateApprovalLink(e.target.checked)}
+            disabled={isSubmitting}
+          />
+          <span>
+            <span className="block text-sm font-semibold text-slate-800">Freigabe-Link / Auftragsbestätigung erstellen</span>
+            <span className="block text-xs text-slate-600 mt-1">Ware und DTF-Druckdaten sind erst nach der Kundenfreigabe bestellbar.</span>
+          </span>
+        </label>
 
         {/* Actions */}
         <div className="flex justify-end pt-6 border-t border-gray-200">

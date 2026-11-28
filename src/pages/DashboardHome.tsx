@@ -17,7 +17,9 @@ export default function DashboardHome() {
   );
   
   // 3. Material Needs (Pending Items)
-  const pendingItems = orders.flatMap(o => (o.orderItems || []).filter(i => i.status === 'pending'));
+  const pendingItems = orders
+      .filter(o => !o.approvalToken || o.approvalStatus === 'approved')
+      .flatMap(o => (o.orderItems || []).filter(i => i.status === 'pending'));
   // Group by Supplier
   const supplierIds = [...new Set(pendingItems.map(i => i.supplierId))];
   const pendingSuppliers = supplierIds.map(id => {
@@ -30,6 +32,7 @@ export default function DashboardHome() {
   // Logic: Active order + Has Print Files + printStatus != 'ordered'
   // Also include pending_payment orders if needed? No, user said only when paid.
   const dtfOrders = activeOrders.filter(o => {
+      if (o.approvalToken && o.approvalStatus !== 'approved') return false;
       const hasPrintFiles = o.files?.some(f => f.type === 'print');
       return hasPrintFiles && o.printStatus !== 'ordered';
   });

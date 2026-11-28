@@ -8,6 +8,11 @@ import fs from 'fs-extra';
 
 const router = Router();
 
+const orderAwaitsApproval = (orderId: string) => {
+  const order = db.prepare('SELECT approval_token, approval_status FROM orders WHERE id = ?').get(orderId) as any;
+  return Boolean(order?.approval_token && order.approval_status !== 'approved');
+};
+
 // GET all orders
 router.get('/', (req: Request, res: Response) => {
   const includeDeleted = String((req.query as any)?.includeDeleted || '') === 'true';
@@ -871,6 +876,10 @@ router.post('/:orderId/items/:itemId/split', (req: Request, res: Response) => {
   }
 
   try {
+      if (orderAwaitsApproval(orderId)) {
+          return res.status(409).json({ success: false, error: 'Ware kann erst nach der Kundenfreigabe bearbeitet werden.' });
+      }
+
       // 1. Get original item
       const item = db.prepare('SELECT * FROM order_items WHERE id = ? AND order_id = ?').get(itemId, orderId) as any;
       
@@ -959,10 +968,14 @@ router.post('/:orderId/items/:itemId/split', (req: Request, res: Response) => {
 
 // PUT update order item
 router.put('/:orderId/items/:itemId', (req: Request, res: Response) => {
-  const { itemId } = req.params;
+  const { orderId, itemId } = req.params;
   const updates = req.body;
   
   try {
+    if (updates.status && updates.status !== 'pending' && orderAwaitsApproval(orderId)) {
+      return res.status(409).json({ success: false, error: 'Ware kann erst nach der Kundenfreigabe bestellt werden.' });
+    }
+
     const fields = [];
     const values = [];
     

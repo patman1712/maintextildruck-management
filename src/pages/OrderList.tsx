@@ -1,5 +1,5 @@
 import { useAppStore, Order, OrderItem, OrderSteps } from "@/store";
-import { Folder, Search, Filter, Calendar, User, Eye, Printer, MoreHorizontal, Settings, CheckCircle, FileText, Edit, PenTool, Archive, Share2, XCircle, Info, RefreshCw, X, DownloadCloud, ShoppingCart, Package, PackageCheck, Truck } from "lucide-react";
+import { Folder, Search, Filter, Calendar, User, Eye, Printer, MoreHorizontal, Settings, CheckCircle, FileText, Edit, PenTool, Archive, Link2, Clock3, XCircle, Info, RefreshCw, X, DownloadCloud, ShoppingCart, Package, PackageCheck, Truck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -764,7 +764,7 @@ export default function OrderList({ filter, source }: { filter?: "active" | "com
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Mitarbeiter</th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Waren</th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fortschritt</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">AB</th>
                 <th scope="col" className="relative px-6 py-3">
                   <span className="sr-only">Aktionen</span>
                 </th>
@@ -925,48 +925,50 @@ export default function OrderList({ filter, source }: { filter?: "active" | "com
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex flex-col items-start gap-1">
-                        <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                          order.status === 'active' ? 'bg-green-100 text-green-800' : 
-                          order.status === 'completed' ? 'bg-gray-100 text-gray-800' : 
-                          'bg-red-100 text-red-800'
-                        }`}>
-                          {order.status === 'active' ? 'In Bearbeitung' : order.status === 'completed' ? 'Abgeschlossen' : 'Storniert'}
-                        </span>
-
-                        {order.approvalStatus === 'approved' && (
-                          <div className="flex items-center gap-1">
-                            <span className="px-2 inline-flex items-center text-xs leading-5 font-semibold rounded-full bg-green-50 text-green-700 border border-green-200">
-                               <CheckCircle size={10} className="mr-1" /> Bestätigt
-                            </span>
-                            <button 
+                      <div className="flex flex-col items-start gap-1.5">
+                        {order.approvalToken ? (
+                          order.approvalStatus === 'approved' ? (
+                            <button
                               onClick={(e) => { e.stopPropagation(); setApprovalInfoOrder(order); }}
-                              className="text-gray-400 hover:text-blue-600 p-1 hover:bg-gray-100 rounded-full transition-colors"
-                              title="Details zur Freigabe anzeigen"
+                              className="inline-flex items-center gap-1.5 text-green-700 hover:text-green-800 font-medium"
+                              title="Auftragsbestätigung freigegeben – Details anzeigen"
                             >
-                               <Info size={14} />
+                              <CheckCircle size={18} /> <span className="text-xs">OK</span>
                             </button>
-                          </div>
+                          ) : order.approvalStatus === 'rejected' ? (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); setApprovalInfoOrder(order); }}
+                              className="inline-flex items-center gap-1.5 text-red-600 hover:text-red-700 font-medium"
+                              title="Auftragsbestätigung abgelehnt – Details anzeigen"
+                            >
+                              <XCircle size={18} /> <span className="text-xs">Abgelehnt</span>
+                            </button>
+                          ) : (
+                            <button
+                              onClick={(e) => handleShareProof(order.id, e)}
+                              className="inline-flex items-center gap-1.5 text-amber-600 hover:text-amber-700 font-medium"
+                              title="Auftragsbestätigung wartet auf Freigabe – Link kopieren"
+                            >
+                              <Clock3 size={18} /> <span className="text-xs">Wartet</span>
+                            </button>
+                          )
+                        ) : (
+                          <button
+                            onClick={(e) => handleShareProof(order.id, e)}
+                            className="inline-flex items-center gap-1.5 text-slate-500 hover:text-blue-600 font-medium"
+                            title="Freigabe-Link erstellen"
+                          >
+                            <Link2 size={18} /> <span className="text-xs">Link erstellen</span>
+                          </button>
                         )}
-                        {order.approvalStatus === 'rejected' && (
-                          <div className="flex items-center gap-1">
-                            <span className="px-2 inline-flex items-center text-xs leading-5 font-semibold rounded-full bg-red-50 text-red-700 border border-red-200">
-                               <XCircle size={10} className="mr-1" /> Abgelehnt
-                            </span>
-                            <button 
-                          onClick={(e) => { e.stopPropagation(); setApprovalInfoOrder(order); }}
-                          className="text-gray-400 hover:text-blue-600 p-1 hover:bg-gray-100 rounded-full transition-colors"
-                          title="Details zur Ablehnung anzeigen"
-                        >
-                           <Info size={14} />
-                        </button>
-                      </div>
-                    )}
-                    {order.approvalStatus === 'pending' && order.approvalToken && (
-                      <span className="px-2 inline-flex items-center text-xs leading-5 font-semibold rounded-full bg-yellow-50 text-yellow-700 border border-yellow-200">
-                         Wartet auf Freigabe
-                      </span>
-                    )}
+
+                        {(order.status === 'completed' || order.status === 'cancelled') && (
+                          <span className={`px-2 inline-flex text-[10px] leading-4 font-medium rounded-full ${
+                            order.status === 'completed' ? 'bg-gray-100 text-gray-700' : 'bg-red-50 text-red-700'
+                          }`}>
+                            {order.status === 'completed' ? 'Abgeschlossen' : 'Storniert'}
+                          </span>
+                        )}
 
                     {order.shopwareOrderId && (
                         <button
@@ -980,13 +982,6 @@ export default function OrderList({ filter, source }: { filter?: "active" | "com
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                   <div className="flex flex-nowrap justify-end items-center gap-1 min-w-0 overflow-visible">
-                        <button
-                          onClick={(e) => handleShareProof(order.id, e)}
-                          className="shrink-0 text-gray-400 hover:text-blue-600 transition-colors p-2 hover:bg-blue-50 rounded-full"
-                          title="Digitalen Abzug teilen / Freigabe"
-                        >
-                          <Share2 size={18} />
-                        </button>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();

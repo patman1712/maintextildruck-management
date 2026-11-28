@@ -399,12 +399,25 @@ router.post('/generate', async (req: Request, res: Response) => {
             const qty = Number.parseInt(String((f as any)?.quantity ?? '0'), 10);
             const requestType = typeof (f as any)?.type === 'string' ? String((f as any).type).trim() : '';
             if (!url) continue;
+
+            const dbFile = db.prepare('SELECT type, order_id FROM files WHERE path = ?').get(url) as any;
+            const sourceOrderIds = [...new Set([dbFile?.order_id, (f as any)?.orderId]
+                .filter((orderId): orderId is string => typeof orderId === 'string' && orderId.length > 0))];
+            for (const sourceOrderId of sourceOrderIds) {
+                const sourceOrder = db.prepare('SELECT approval_token, approval_status FROM orders WHERE id = ?').get(sourceOrderId) as any;
+                if (sourceOrder?.approval_token && sourceOrder.approval_status !== 'approved') {
+                    return res.status(409).json({
+                        success: false,
+                        error: 'DTF-Druckdaten können erst nach der Kundenfreigabe bestellt werden.'
+                    });
+                }
+            }
+
             if (!Number.isFinite(qty) || qty < 1) {
                 invalid.push({ url, quantity: (f as any)?.quantity });
                 continue;
             }
 
-            const dbFile = db.prepare('SELECT type FROM files WHERE path = ?').get(url) as any;
             const dbType = typeof dbFile?.type === 'string' ? String(dbFile.type).trim() : '';
             const effectiveType = requestType || dbType;
             if (effectiveType !== 'print') {
