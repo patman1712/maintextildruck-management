@@ -1812,6 +1812,7 @@ export default function NewOrder() {
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Artikel / Farbe</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Größe / Anzahl</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lieferant</th>
+                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Gesamtanzahl</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Einzelpreis</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Rabatt</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Endpreis</th>
@@ -1831,6 +1832,7 @@ export default function NewOrder() {
                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">
                                     {suppliers.find(s => s.id === item.supplierId)?.name || 'Unbekannt'}
                                 </td>
+                                <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900 text-right font-semibold">{item.quantity || 0}</td>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900 text-right font-mono">
                                     {item.price ? `${Number(item.price).toFixed(2)} €` : '—'}
                                 </td>
@@ -1863,7 +1865,7 @@ export default function NewOrder() {
                     </tbody>
                     <tfoot className="bg-gray-50">
                         <tr>
-                            <td colSpan={5} className="px-4 py-3 text-right text-sm font-medium text-gray-600">Summe Ware</td>
+                            <td colSpan={6} className="px-4 py-3 text-right text-sm font-medium text-gray-600">Summe Ware</td>
                             <td className="px-4 py-3 text-right text-sm font-bold text-gray-900">
                                 {euro(orderItems.reduce((sum, item) => sum + (item.quantity || 0) * (Number(item.price) || 0) * (1 - (item.discountPercent || 0) / 100), 0))}
                             </td>

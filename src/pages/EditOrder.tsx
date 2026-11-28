@@ -1389,6 +1389,7 @@ export default function EditOrder() {
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Artikel / Farbe</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Größe / Anzahl</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lieferant</th>
+                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Gesamtanzahl</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Einzelpreis</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Rabatt</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Endpreis</th>
@@ -1407,6 +1408,7 @@ export default function EditOrder() {
                                     {item.quantity > 1 && !/(\d+)\s*[xX]/.test(item.size) ? `${item.quantity}x ` : ''}{item.size}
                                 </td>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{item.supplierName || 'Unbekannt'}</td>
+                                <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900 text-right font-semibold">{item.quantity || 0}</td>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900 text-right">{item.price ? euro(item.price) : '—'}</td>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900 text-right">{item.discountPercent ? `${item.discountPercent} %` : '—'}</td>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm font-semibold text-gray-900 text-right">{item.price ? euro(lineTotal) : '—'}</td>
@@ -1449,7 +1451,7 @@ export default function EditOrder() {
                     </tbody>
                     <tfoot className="bg-gray-50">
                         <tr>
-                            <td colSpan={5} className="px-4 py-3 text-right text-sm font-medium text-gray-600">Summe Ware</td>
+                            <td colSpan={6} className="px-4 py-3 text-right text-sm font-medium text-gray-600">Summe Ware</td>
                             <td className="px-4 py-3 text-right text-sm font-bold text-gray-900">
                                 {euro(orderItems.reduce((sum, item) => sum + (item.quantity || 0) * (item.price || 0) * (1 - (item.discountPercent || 0) / 100), 0))}
                             </td>

@@ -928,13 +928,20 @@ export default function OrderList({ filter, source }: { filter?: "active" | "com
                       <div className="flex flex-col items-start gap-1.5">
                         {order.approvalToken ? (
                           order.approvalStatus === 'approved' ? (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); setApprovalInfoOrder(order); }}
-                              className="inline-flex items-center gap-1.5 text-green-700 hover:text-green-800 font-medium"
-                              title="Auftragsbestätigung freigegeben – Details anzeigen"
-                            >
-                              <CheckCircle size={18} /> <span className="text-xs">OK</span>
-                            </button>
+                            <div className="flex flex-col items-start">
+                              <button
+                                onClick={(e) => { e.stopPropagation(); setApprovalInfoOrder(order); }}
+                                className="inline-flex items-center gap-1.5 text-green-700 hover:text-green-800 font-medium"
+                                title="Auftragsbestätigung freigegeben – Details anzeigen"
+                              >
+                                <CheckCircle size={18} /> <span className="text-xs">Freigabe erteilt</span>
+                              </button>
+                              {order.approvedBy && (
+                                <span className="ml-6 mt-0.5 text-[10px] text-gray-500">
+                                  von {order.approvedBy}
+                                </span>
+                              )}
+                            </div>
                           ) : order.approvalStatus === 'rejected' ? (
                             <button
                               onClick={(e) => { e.stopPropagation(); setApprovalInfoOrder(order); }}
