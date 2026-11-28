@@ -189,14 +189,7 @@ export const generateOrderConfirmationBuffer = async (orderId: string): Promise<
     doc.text('Auftragsbestätigung', 20, titleY);
     doc.setFont(baseFont, 'normal');
     doc.setFontSize(10);
-    let y = titleY + 8;
-    if (order.title) {
-      for (const line of wrapText(`Betreff: ${order.title}`, pageWidth - 40)) {
-        doc.text(line, 20, y);
-        y += 5;
-      }
-    }
-    y += 3;
+    let y = titleY + 11;
 
     // ---- Tabellen-Helfer ----
     const colPos = 20;

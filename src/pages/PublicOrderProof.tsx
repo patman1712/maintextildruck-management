@@ -114,12 +114,6 @@ export default function PublicOrderProof() {
             <p className="text-slate-400 text-sm mt-1">Auftrags-Nr: <span className="font-mono text-slate-300">{order.orderNumber}</span></p>
           </div>
           <div className="flex items-center gap-3">
-            <a
-              href={`/api/orders/public/${token}/confirmation-pdf`}
-              className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-lg flex items-center text-sm font-medium transition-colors border border-white/20"
-            >
-              <Download size={16} className="mr-2" /> AB als PDF
-            </a>
             {order.approvalStatus === 'approved' && (
               <div className="bg-green-500 text-white px-4 py-2 rounded-full flex items-center text-sm font-bold shadow-sm">
                 <CheckCircle size={18} className="mr-2" /> Freigegeben
@@ -297,18 +291,6 @@ export default function PublicOrderProof() {
             );
           })()}
 
-          {/* AGB */}
-          {order.agbText && (
-            <div>
-              <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center border-b pb-2">
-                <ScrollText className="mr-2 text-red-600" /> Allgemeine Geschäftsbedingungen (AGB)
-              </h3>
-              <div className="bg-gray-50 border border-gray-200 rounded-lg p-5 text-sm text-gray-700 whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
-                {order.agbText}
-              </div>
-            </div>
-          )}
-
           {/* Approval Action */}
           <div className="pt-8 mt-8">
             {order.approvalStatus === 'pending' ? (
@@ -407,6 +389,12 @@ export default function PublicOrderProof() {
                 )}
               </div>
             )}
+            <a
+              href={`/api/orders/public/${token}/confirmation-pdf`}
+              className="mt-5 inline-flex items-center justify-center bg-slate-800 hover:bg-slate-900 text-white px-6 py-3 rounded-lg text-sm font-semibold shadow-sm transition-colors"
+            >
+              <Download size={16} className="mr-2" /> Auftragsbestätigung als PDF herunterladen
+            </a>
           </div>
         </div>
       </div>
