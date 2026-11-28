@@ -1809,6 +1809,17 @@ try {
     console.error('Migration error (orders print_costs):', e);
   }
 
+  // ✅ AGB-Bestätigung bei der Freigabe (Zeitstempel der Zustimmung)
+  try {
+    const orderColsAgb = db.prepare("PRAGMA table_info(orders)").all() as any[];
+    if (!orderColsAgb.some(col => col.name === 'agb_accepted_at')) {
+      console.log('Migrating database: Adding agb_accepted_at to orders table');
+      db.exec('ALTER TABLE orders ADD COLUMN agb_accepted_at TEXT');
+    }
+  } catch (e) {
+    console.error('Migration error (orders agb_accepted_at):', e);
+  }
+
   // 📁 Ordner-Struktur für Druckdaten (Kundendetail, Archiv, Auftragsansicht)
   try {
     db.exec(`

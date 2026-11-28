@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import db, { DATA_DIR } from '../db.js';
 import { generateInvoice } from '../services/invoice.js';
+import { generateOrderConfirmationBuffer } from '../services/orderConfirmation.js';
 import { sendOrderConfirmation } from '../services/email.js';
 import path from 'path';
 import fs from 'fs-extra';
@@ -710,6 +711,7 @@ router.get('/public/:token', (req: Request, res: Response) => {
     }
 
     // Parse necessary fields
+    const agbSetting = db.prepare("SELECT value FROM settings WHERE key = 'agb_text'").get() as any;
     const safeOrder = {
       id: order.id,
       title: order.title,
@@ -723,7 +725,9 @@ router.get('/public/:token', (req: Request, res: Response) => {
       approvedBy: order.approved_by,
       approvedAt: order.approved_at,
       rejectionReason: order.rejection_reason,
-      approvalComment: order.approval_comment
+      approvalComment: order.approval_comment,
+      agbAcceptedAt: order.agb_accepted_at,
+      agbText: agbSetting?.value || ''
     };
 
     // Also fetch items
@@ -741,19 +745,42 @@ router.get('/public/:token', (req: Request, res: Response) => {
   }
 });
 
+// GET public order confirmation (Auftragsbestätigung) als PDF
+router.get('/public/:token/confirmation-pdf', async (req: Request, res: Response) => {
+  const { token } = req.params;
+  try {
+    const order = db.prepare('SELECT id, order_number FROM orders WHERE approval_token = ?').get(token) as any;
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Order not found or invalid token' });
+    }
+    const pdf = await generateOrderConfirmationBuffer(order.id);
+    if (!pdf) {
+      return res.status(500).json({ success: false, error: 'Failed to generate PDF' });
+    }
+    const fileName = `Auftragsbestaetigung_${String(order.order_number || order.id).replace(/[^\w\-]/g, '_')}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(pdf);
+  } catch (error) {
+    console.error('Error generating public confirmation PDF:', error);
+    res.status(500).json({ success: false, error: 'Failed to generate PDF' });
+  }
+});
+
 // POST approve order
 router.post('/public/:token/approve', (req: Request, res: Response) => {
   const { token } = req.params;
-  const { name, comment } = req.body;
+  const { name, comment, agbAccepted } = req.body;
   
   if (!name) return res.status(400).json({ success: false, error: 'Name required' });
+  if (!agbAccepted) return res.status(400).json({ success: false, error: 'AGB müssen bestätigt werden' });
 
   try {
     const result = db.prepare(`
       UPDATE orders 
-      SET approval_status = 'approved', approved_by = ?, approved_at = ?, approval_comment = ?
+      SET approval_status = 'approved', approved_by = ?, approved_at = ?, approval_comment = ?, agb_accepted_at = ?
       WHERE approval_token = ?
-    `).run(name, new Date().toISOString(), comment || '', token);
+    `).run(name, new Date().toISOString(), comment || '', new Date().toISOString(), token);
 
     if (result.changes > 0) {
       res.json({ success: true });

@@ -82,6 +82,9 @@ export default function AdminSettings() {
   // Standarddrucke (Auftragsbestätigung)
   const [standardPrints, setStandardPrints] = useState<{ id: string; description: string; price: number }[]>([]);
   const [newStandardPrint, setNewStandardPrint] = useState({ description: '', price: '' });
+
+  // AGB (Freigabe / Auftragsbestätigung)
+  const [agbText, setAgbText] = useState("");
   
   // Invoice & Email Settings
   const [globalContent, setGlobalContent] = useState<any>({});
@@ -117,6 +120,9 @@ export default function AdminSettings() {
                       if (Array.isArray(parsed)) setStandardPrints(parsed);
                   } catch {}
               }
+              if (data.success && typeof data.settings?.agb_text === 'string') {
+                  setAgbText(data.settings.agb_text);
+              }
           })
           .catch(() => {});
   }, []);
@@ -143,6 +149,17 @@ export default function AdminSettings() {
               body: JSON.stringify({ key: 'standard_prints', value: standardPrints })
           });
           alert('Standarddrucke gespeichert!');
+      } catch (e) { alert('Fehler beim Speichern'); }
+  };
+
+  const handleSaveAgb = async () => {
+      try {
+          await fetch('/api/settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ key: 'agb_text', value: agbText })
+          });
+          alert('AGB gespeichert!');
       } catch (e) { alert('Fehler beim Speichern'); }
   };
 
@@ -940,6 +957,29 @@ export default function AdminSettings() {
             className="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700"
         >
             Standarddrucke speichern
+        </button>
+      </div>
+
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
+        <h2 className="text-lg font-semibold text-slate-700 mb-4 border-b pb-2 flex items-center">
+            <FileText size={20} className="mr-2" />
+            AGB (Allgemeine Geschäftsbedingungen)
+        </h2>
+        <p className="text-sm text-gray-600 mb-4">
+            Diese AGB werden auf der Kunden-Freigabeseite angezeigt und müssen vor der Freigabe bestätigt werden. Sie erscheinen außerdem auf der herunterladbaren Auftragsbestätigung (PDF).
+        </p>
+        <textarea
+            className="w-full border-gray-300 rounded-md shadow-sm text-sm p-3 font-mono"
+            rows={12}
+            placeholder="AGB-Text hier einfügen..."
+            value={agbText}
+            onChange={(e) => setAgbText(e.target.value)}
+        />
+        <button
+            onClick={handleSaveAgb}
+            className="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700 mt-3"
+        >
+            AGB speichern
         </button>
       </div>
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
-import { CheckCircle, XCircle, X, FileText, Image as ImageIcon, Calendar, Printer } from "lucide-react";
+import { CheckCircle, XCircle, X, FileText, Image as ImageIcon, Calendar, Printer, Download, ScrollText } from "lucide-react";
 
 const euro = (n: number) => `${(Number.isFinite(n) ? n : 0).toFixed(2)} €`;
 
@@ -25,6 +25,8 @@ interface PublicOrder {
   approvedBy?: string;
   approvedAt?: string;
   rejectionReason?: string;
+  agbText?: string;
+  agbAcceptedAt?: string;
 }
 
 export default function PublicOrderProof() {
@@ -38,6 +40,8 @@ export default function PublicOrderProof() {
   const [rejectReason, setRejectReason] = useState("");
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [agbAccepted, setAgbAccepted] = useState(false);
+  const [showAgbModal, setShowAgbModal] = useState(false);
 
   useEffect(() => {
     fetch(`/api/orders/public/${token}`)
@@ -59,12 +63,13 @@ export default function PublicOrderProof() {
 
   const handleApprove = async () => {
     if (!approverName) return alert("Bitte geben Sie Ihren Namen ein.");
+    if (!agbAccepted) return alert("Bitte bestätigen Sie die AGB.");
     
     try {
       const res = await fetch(`/api/orders/public/${token}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: approverName, comment: approverComment })
+        body: JSON.stringify({ name: approverName, comment: approverComment, agbAccepted: true })
       });
       if (res.ok) {
         window.location.reload();
@@ -108,16 +113,24 @@ export default function PublicOrderProof() {
             <h1 className="text-2xl font-bold">Auftragsbestätigung</h1>
             <p className="text-slate-400 text-sm mt-1">Auftrags-Nr: <span className="font-mono text-slate-300">{order.orderNumber}</span></p>
           </div>
-          {order.approvalStatus === 'approved' && (
-            <div className="bg-green-500 text-white px-4 py-2 rounded-full flex items-center text-sm font-bold shadow-sm">
-              <CheckCircle size={18} className="mr-2" /> Freigegeben
-            </div>
-          )}
-          {order.approvalStatus === 'rejected' && (
-            <div className="bg-red-500 text-white px-4 py-2 rounded-full flex items-center text-sm font-bold shadow-sm">
-              <XCircle size={18} className="mr-2" /> Abgelehnt
-            </div>
-          )}
+          <div className="flex items-center gap-3">
+            <a
+              href={`/api/orders/public/${token}/confirmation-pdf`}
+              className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-lg flex items-center text-sm font-medium transition-colors border border-white/20"
+            >
+              <Download size={16} className="mr-2" /> AB als PDF
+            </a>
+            {order.approvalStatus === 'approved' && (
+              <div className="bg-green-500 text-white px-4 py-2 rounded-full flex items-center text-sm font-bold shadow-sm">
+                <CheckCircle size={18} className="mr-2" /> Freigegeben
+              </div>
+            )}
+            {order.approvalStatus === 'rejected' && (
+              <div className="bg-red-500 text-white px-4 py-2 rounded-full flex items-center text-sm font-bold shadow-sm">
+                <XCircle size={18} className="mr-2" /> Abgelehnt
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="p-6 sm:p-8 space-y-8">
@@ -277,12 +290,24 @@ export default function PublicOrderProof() {
                   <span>{euro(printSum)}</span>
                 </div>
                 <div className="flex w-full max-w-xs justify-between text-lg font-bold text-gray-900 border-t pt-2 mt-1">
-                  <span>Gesamt</span>
+                  <span>Endpreis (Gesamt)</span>
                   <span>{euro(wareSum + printSum)}</span>
                 </div>
               </div>
             );
           })()}
+
+          {/* AGB */}
+          {order.agbText && (
+            <div>
+              <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center border-b pb-2">
+                <ScrollText className="mr-2 text-red-600" /> Allgemeine Geschäftsbedingungen (AGB)
+              </h3>
+              <div className="bg-gray-50 border border-gray-200 rounded-lg p-5 text-sm text-gray-700 whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
+                {order.agbText}
+              </div>
+            </div>
+          )}
 
           {/* Approval Action */}
           <div className="pt-8 mt-8">
@@ -315,6 +340,30 @@ export default function PublicOrderProof() {
                       onChange={e => setApproverComment(e.target.value)}
                     />
                   </div>
+
+                  {order.agbText && (
+                    <div className="text-left bg-gray-50 border border-gray-200 rounded-lg p-4">
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="mt-1 h-5 w-5 rounded border-gray-300 text-green-600 focus:ring-green-500"
+                          checked={agbAccepted}
+                          onChange={e => setAgbAccepted(e.target.checked)}
+                        />
+                        <span className="text-sm text-gray-700">
+                          Ich habe die{" "}
+                          <button
+                            type="button"
+                            onClick={() => setShowAgbModal(true)}
+                            className="text-blue-600 underline font-medium hover:text-blue-800"
+                          >
+                            Allgemeinen Geschäftsbedingungen (AGB)
+                          </button>{" "}
+                          gelesen und akzeptiere sie.
+                        </span>
+                      </label>
+                    </div>
+                  )}
                   
                   <div className="flex flex-col sm:flex-row gap-4 justify-center pt-2">
                     <button 
@@ -325,7 +374,7 @@ export default function PublicOrderProof() {
                     </button>
                     <button 
                       onClick={handleApprove}
-                      disabled={!approverName}
+                      disabled={!approverName || (!!order.agbText && !agbAccepted)}
                       className="px-8 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 font-bold shadow-md disabled:opacity-50 disabled:cursor-not-allowed transition-all transform active:scale-95 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
                     >
                       Auftrag jetzt freigeben
@@ -390,6 +439,43 @@ export default function PublicOrderProof() {
                 className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-bold shadow-sm disabled:opacity-50 transition-colors"
               >
                 Ablehnen senden
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AGB Modal */}
+      {showAgbModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl max-w-2xl w-full shadow-2xl flex flex-col max-h-[85vh]">
+            <div className="flex items-center justify-between px-6 py-4 border-b">
+              <h3 className="text-lg font-bold text-slate-800 flex items-center">
+                <ScrollText size={20} className="mr-2 text-red-600" /> Allgemeine Geschäftsbedingungen (AGB)
+              </h3>
+              <button
+                onClick={() => setShowAgbModal(false)}
+                className="text-gray-500 hover:text-gray-800 transition-colors"
+                title="Schließen"
+              >
+                <X size={22} />
+              </button>
+            </div>
+            <div className="px-6 py-4 overflow-y-auto text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">
+              {order.agbText}
+            </div>
+            <div className="px-6 py-4 border-t flex justify-end gap-3">
+              <button
+                onClick={() => setShowAgbModal(false)}
+                className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg font-medium transition-colors"
+              >
+                Schließen
+              </button>
+              <button
+                onClick={() => { setAgbAccepted(true); setShowAgbModal(false); }}
+                className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 font-bold shadow-sm transition-colors"
+              >
+                Akzeptieren
               </button>
             </div>
           </div>
