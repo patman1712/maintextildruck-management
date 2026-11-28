@@ -200,6 +200,7 @@ router.get('/', (req: Request, res: Response) => {
         pickup_compartment: row.pickup_compartment,
         pickup_status: row.pickup_status,
         dtf_printed_at: printedAt || null,
+        printCosts: safeJsonParse(row.print_costs, []),
         steps: safeJsonParse(row.steps, { processing: !!row.processing, produced: !!row.produced, invoiced: !!row.invoiced })
       };
     });
@@ -265,6 +266,7 @@ router.get('/', (req: Request, res: Response) => {
       pickup_compartment: row.pickup_compartment,
       pickup_status: row.pickup_status,
       dtf_printed_at: row.dtf_printed_at,
+      printCosts: safeJsonParse(row.print_costs, []),
       steps: safeJsonParse(row.steps, { processing: !!row.processing, produced: !!row.produced, invoiced: !!row.invoiced })
     }));
     res.json({ success: true, data: orders });
@@ -370,7 +372,7 @@ router.post('/', async (req: Request, res: Response) => {
   const { 
     id, title, order_number, customer_id, customer_name, customer_email, customer_phone, customer_address, customer_contact_person, 
     deadline, status, order_type, processing, produced, production_status, invoiced, print_status, description, sample_items, employees, files, shop_id,
-    shipping_method, pickup_code, pickup_compartment, pickup_status, dtf_printed_at
+    shipping_method, pickup_code, pickup_compartment, pickup_status, dtf_printed_at, print_costs
   } = req.body;
 
   console.log('Received order payload:', req.body);
@@ -392,9 +394,9 @@ router.post('/', async (req: Request, res: Response) => {
       INSERT INTO orders (
         id, title, order_number, customer_id, customer_name, customer_email, customer_phone, customer_address, customer_contact_person,
         deadline, status, order_type, processing, produced, production_status, invoiced, print_status, description, sample_items, employees, files, shop_id,
-        shipping_method, pickup_code, pickup_compartment, pickup_status, dtf_printed_at
+        shipping_method, pickup_code, pickup_compartment, pickup_status, dtf_printed_at, print_costs
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -406,7 +408,8 @@ router.post('/', async (req: Request, res: Response) => {
       pickup_code || null,
       pickup_compartment || null,
       safePickupStatus,
-      dtf_printed_at || null
+      dtf_printed_at || null,
+      JSON.stringify(print_costs || [])
     );
     
     // Also save files to the dedicated 'files' table for independent persistence
@@ -510,6 +513,7 @@ router.put('/:id', async (req: Request, res: Response) => {
   if (updates.pickup_code !== undefined) { fields.push('pickup_code = ?'); values.push(updates.pickup_code || null); }
   if (updates.pickup_compartment !== undefined) { fields.push('pickup_compartment = ?'); values.push(updates.pickup_compartment || null); }
   if (updates.pickup_status !== undefined) { fields.push('pickup_status = ?'); values.push(updates.pickup_status || null); }
+  if (updates.print_costs !== undefined) { fields.push('print_costs = ?'); values.push(JSON.stringify(updates.print_costs || [])); }
 
   // Check if invoice needs to be generated (if invoiced flag changed to true)
   const shouldGenerateInvoice = updates.invoiced === true && !existing.invoiced;
@@ -643,6 +647,7 @@ router.put('/:id', async (req: Request, res: Response) => {
     pickup_compartment: updatedRow.pickup_compartment,
     pickup_status: updatedRow.pickup_status,
     dtf_printed_at: updatedRow.dtf_printed_at,
+    printCosts: safeJsonParsePut(updatedRow.print_costs, []),
     steps: safeJsonParsePut(updatedRow.steps, { processing: !!updatedRow.processing, produced: !!updatedRow.produced, invoiced: !!updatedRow.invoiced })
   };
 
@@ -713,6 +718,7 @@ router.get('/public/:token', (req: Request, res: Response) => {
       deadline: order.deadline,
       description: order.description,
       files: order.files ? JSON.parse(order.files) : [],
+      printCosts: order.print_costs ? JSON.parse(order.print_costs) : [],
       approvalStatus: order.approval_status,
       approvedBy: order.approved_by,
       approvedAt: order.approved_at,
@@ -802,7 +808,7 @@ router.get('/items/all', (req: Request, res: Response) => {
 // POST order item
 router.post('/:orderId/items', (req: Request, res: Response) => {
   const { orderId } = req.params;
-  const { supplier_id, item_name, item_number, manual_order_number, color, size, quantity, notes, price } = req.body;
+  const { supplier_id, item_name, item_number, manual_order_number, color, size, quantity, notes, price, discount_percent } = req.body;
   
   if (!supplier_id) {
     res.status(400).json({ success: false, error: 'Lieferant fehlt' });
@@ -817,9 +823,9 @@ router.post('/:orderId/items', (req: Request, res: Response) => {
     const id = Math.random().toString(36).substr(2, 9);
     
     db.prepare(`
-      INSERT INTO order_items (id, order_id, supplier_id, item_name, item_number, manual_order_number, color, size, quantity, notes, price)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, orderId, supplier_id, item_name, item_number, manual_order_number, color, size, quantity || 1, notes, price || null);
+      INSERT INTO order_items (id, order_id, supplier_id, item_name, item_number, manual_order_number, color, size, quantity, notes, price, discount_percent)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, orderId, supplier_id, item_name, item_number, manual_order_number, color, size, quantity || 1, notes, price || null, discount_percent || 0);
     
     res.json({ success: true, message: 'Item added', id });
   } catch (error) {
@@ -898,11 +904,11 @@ router.post('/:orderId/items/:itemId/split', (req: Request, res: Response) => {
               db.prepare(`
                   INSERT INTO order_items (
                       id, order_id, supplier_id, item_name, item_number, manual_order_number, 
-                      color, size, quantity, notes, price, status, received_by, received_at, ordered_by, ordered_at
-                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?)
+                      color, size, quantity, notes, price, discount_percent, status, received_by, received_at, ordered_by, ordered_at
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?)
               `).run(
                   newItemId, orderId, item.supplier_id, item.item_name, item.item_number, item.manual_order_number,
-                  item.color, newReceivedSize, receivedQuantity, item.notes, item.price, 
+                  item.color, newReceivedSize, receivedQuantity, item.notes, item.price, item.discount_percent || 0,
                   'System', now, item.ordered_by, item.ordered_at
               );
           }
@@ -941,6 +947,7 @@ router.put('/:orderId/items/:itemId', (req: Request, res: Response) => {
     if (updates.size !== undefined) { fields.push('size = ?'); values.push(updates.size); }
     if (updates.quantity !== undefined) { fields.push('quantity = ?'); values.push(updates.quantity); }
     if (updates.price !== undefined) { fields.push('price = ?'); values.push(updates.price); }
+    if (updates.discount_percent !== undefined) { fields.push('discount_percent = ?'); values.push(updates.discount_percent); }
     if (updates.notes !== undefined) { fields.push('notes = ?'); values.push(updates.notes); }
     if (updates.status !== undefined) { 
         fields.push('status = ?'); 

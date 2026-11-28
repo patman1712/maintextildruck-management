@@ -1,6 +1,15 @@
 import { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
-import { CheckCircle, XCircle, X, FileText, Image as ImageIcon, Calendar } from "lucide-react";
+import { CheckCircle, XCircle, X, FileText, Image as ImageIcon, Calendar, Printer } from "lucide-react";
+
+const euro = (n: number) => `${(Number.isFinite(n) ? n : 0).toFixed(2)} €`;
+
+interface PrintCost {
+  id: string;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+}
 
 interface PublicOrder {
   id: string;
@@ -10,6 +19,7 @@ interface PublicOrder {
   deadline: string;
   description: string;
   files: any[];
+  printCosts?: PrintCost[];
   approvalStatus: 'pending' | 'approved' | 'rejected';
   approvedBy?: string;
   approvedAt?: string;
@@ -94,7 +104,7 @@ export default function PublicOrderProof() {
         {/* Header */}
         <div className="bg-slate-900 px-6 py-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div className="text-white">
-            <h1 className="text-2xl font-bold">Digitaler Abzug</h1>
+            <h1 className="text-2xl font-bold">Auftragsbestätigung</h1>
             <p className="text-slate-400 text-sm mt-1">Auftrags-Nr: <span className="font-mono text-slate-300">{order.orderNumber}</span></p>
           </div>
           {order.approvalStatus === 'approved' && (
@@ -166,7 +176,7 @@ export default function PublicOrderProof() {
           {/* Items */}
           <div>
             <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center border-b pb-2">
-              <FileText className="mr-2 text-red-600" /> Positionen
+              <FileText className="mr-2 text-red-600" /> Ware / Positionen
             </h3>
             <div className="overflow-hidden border rounded-lg shadow-sm">
               <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -175,20 +185,101 @@ export default function PublicOrderProof() {
                     <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Artikel</th>
                     <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Größe</th>
                     <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Anzahl</th>
+                    <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Einzelpreis</th>
+                    <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Rabatt</th>
+                    <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Gesamt</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {items.map((item: any) => (
+                  {items.map((item: any) => {
+                    const unitPrice = Number(item.price) || 0;
+                    const discount = Number(item.discount_percent) || 0;
+                    const lineTotal = (item.quantity || 0) * unitPrice * (1 - discount / 100);
+                    return (
                     <tr key={item.id} className="hover:bg-gray-50 transition-colors">
                       <td className="px-6 py-4 font-medium text-gray-900">{item.item_name}</td>
                       <td className="px-6 py-4 text-gray-600">{item.size}</td>
                       <td className="px-6 py-4 text-right font-bold text-gray-900">{item.quantity}</td>
+                      <td className="px-6 py-4 text-right font-mono text-gray-900">{unitPrice ? euro(unitPrice) : '—'}</td>
+                      <td className="px-6 py-4 text-right text-gray-900">{discount ? `${discount} %` : '—'}</td>
+                      <td className="px-6 py-4 text-right font-semibold text-gray-900">{unitPrice ? euro(lineTotal) : '—'}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
+                <tfoot className="bg-gray-50">
+                  <tr>
+                    <td colSpan={5} className="px-6 py-3 text-right text-sm font-medium text-gray-600">Summe Ware</td>
+                    <td className="px-6 py-3 text-right text-sm font-bold text-gray-900">
+                      {euro(items.reduce((sum: number, item: any) => sum + (item.quantity || 0) * (Number(item.price) || 0) * (1 - (Number(item.discount_percent) || 0) / 100), 0))}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
+
+          {/* Druckpreise */}
+          {order.printCosts && order.printCosts.length > 0 && (
+            <div>
+              <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center border-b pb-2">
+                <Printer className="mr-2 text-red-600" /> Druckpreise
+              </h3>
+              <div className="overflow-hidden border rounded-lg shadow-sm">
+                <table className="min-w-full divide-y divide-gray-200 text-sm">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Beschreibung</th>
+                      <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Anzahl</th>
+                      <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Einzelpreis</th>
+                      <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Gesamt</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-200">
+                    {order.printCosts.map((p) => (
+                      <tr key={p.id} className="hover:bg-gray-50 transition-colors">
+                        <td className="px-6 py-4 font-medium text-gray-900">{p.description}</td>
+                        <td className="px-6 py-4 text-right text-gray-900">{p.quantity}</td>
+                        <td className="px-6 py-4 text-right font-mono text-gray-900">{euro(p.unitPrice)}</td>
+                        <td className="px-6 py-4 text-right font-semibold text-gray-900">{euro((p.quantity || 0) * (p.unitPrice || 0))}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-gray-50">
+                    <tr>
+                      <td colSpan={3} className="px-6 py-3 text-right text-sm font-medium text-gray-600">Summe Druckpreise</td>
+                      <td className="px-6 py-3 text-right text-sm font-bold text-gray-900">
+                        {euro(order.printCosts.reduce((sum, p) => sum + (p.quantity || 0) * (p.unitPrice || 0), 0))}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Gesamtsumme */}
+          {(() => {
+            const wareSum = items.reduce((sum: number, item: any) => sum + (item.quantity || 0) * (Number(item.price) || 0) * (1 - (Number(item.discount_percent) || 0) / 100), 0);
+            const printSum = (order.printCosts || []).reduce((sum: number, p: PrintCost) => sum + (p.quantity || 0) * (p.unitPrice || 0), 0);
+            if (wareSum === 0 && printSum === 0) return null;
+            return (
+              <div className="border-t pt-4 flex flex-col items-end gap-1">
+                <div className="flex w-full max-w-xs justify-between text-sm text-gray-600">
+                  <span>Summe Ware</span>
+                  <span>{euro(wareSum)}</span>
+                </div>
+                <div className="flex w-full max-w-xs justify-between text-sm text-gray-600">
+                  <span>Summe Druckpreise</span>
+                  <span>{euro(printSum)}</span>
+                </div>
+                <div className="flex w-full max-w-xs justify-between text-lg font-bold text-gray-900 border-t pt-2 mt-1">
+                  <span>Gesamt</span>
+                  <span>{euro(wareSum + printSum)}</span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Approval Action */}
           <div className="pt-8 mt-8">

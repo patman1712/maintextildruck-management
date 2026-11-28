@@ -78,6 +78,10 @@ export default function AdminSettings() {
   const [changelog, setChangelog] = useState<{hash: string, date: string, message: string}[]>([]);
   const [showChangelog, setShowChangelog] = useState(false);
   const [systemHealth, setSystemHealth] = useState<{diskUsage: string, dbSize: string, walSize: string, dataDir: string} | null>(null);
+
+  // Standarddrucke (Auftragsbestätigung)
+  const [standardPrints, setStandardPrints] = useState<{ id: string; description: string; price: number }[]>([]);
+  const [newStandardPrint, setNewStandardPrint] = useState({ description: '', price: '' });
   
   // Invoice & Email Settings
   const [globalContent, setGlobalContent] = useState<any>({});
@@ -101,6 +105,46 @@ export default function AdminSettings() {
   useEffect(() => {
       fetchGlobalSettings();
   }, []);
+
+  // Standarddrucke laden
+  useEffect(() => {
+      fetch('/api/settings')
+          .then(res => res.json())
+          .then(data => {
+              if (data.success && data.settings?.standard_prints) {
+                  try {
+                      const parsed = JSON.parse(data.settings.standard_prints);
+                      if (Array.isArray(parsed)) setStandardPrints(parsed);
+                  } catch {}
+              }
+          })
+          .catch(() => {});
+  }, []);
+
+  const addStandardPrint = () => {
+      if (!newStandardPrint.description.trim()) return;
+      setStandardPrints(prev => [...prev, {
+          id: Math.random().toString(36).substr(2, 9),
+          description: newStandardPrint.description.trim(),
+          price: parseFloat(newStandardPrint.price) || 0
+      }]);
+      setNewStandardPrint({ description: '', price: '' });
+  };
+
+  const removeStandardPrint = (id: string) => {
+      setStandardPrints(prev => prev.filter(sp => sp.id !== id));
+  };
+
+  const handleSaveStandardPrints = async () => {
+      try {
+          await fetch('/api/settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ key: 'standard_prints', value: standardPrints })
+          });
+          alert('Standarddrucke gespeichert!');
+      } catch (e) { alert('Fehler beim Speichern'); }
+  };
 
   const handleSaveGlobalContent = async () => {
       try {
@@ -807,6 +851,96 @@ export default function AdminSettings() {
                 </div>
             </div>
         </div>
+      </div>
+
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
+        <h2 className="text-lg font-semibold text-slate-700 mb-4 border-b pb-2 flex items-center">
+            <Printer size={20} className="mr-2" />
+            Standarddrucke
+        </h2>
+        <p className="text-sm text-gray-600 mb-4">
+            Hinterlegen Sie wiederkehrende Druckpreise (Beschreibung + Preis). Diese können im Auftragsfenster per Klick übernommen und mit einer Anzahl versehen werden.
+        </p>
+
+        <div className="bg-gray-50 p-4 rounded-lg border border-gray-200 mb-4">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                <div className="md:col-span-8">
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Beschreibung</label>
+                    <input
+                        type="text"
+                        className="w-full border-gray-300 rounded-md shadow-sm text-sm p-2"
+                        placeholder="z.B. Siebdruck 1-farbig"
+                        value={newStandardPrint.description}
+                        onChange={(e) => setNewStandardPrint({ ...newStandardPrint, description: e.target.value })}
+                    />
+                </div>
+                <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Preis (€)</label>
+                    <input
+                        type="number"
+                        step="0.01"
+                        className="w-full border-gray-300 rounded-md shadow-sm text-sm p-2 text-right"
+                        placeholder="0.00"
+                        value={newStandardPrint.price}
+                        onChange={(e) => setNewStandardPrint({ ...newStandardPrint, price: e.target.value })}
+                    />
+                </div>
+                <div className="md:col-span-2">
+                    <button
+                        type="button"
+                        onClick={addStandardPrint}
+                        disabled={!newStandardPrint.description.trim()}
+                        className="w-full bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-md text-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+                    >
+                        <Plus size={16} className="mr-1" />
+                        Hinzufügen
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        {standardPrints.length > 0 ? (
+            <div className="overflow-x-auto border rounded-lg mb-4">
+                <table className="min-w-full divide-y divide-gray-200">
+                    <thead className="bg-gray-50">
+                        <tr>
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Beschreibung</th>
+                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Preis</th>
+                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Aktion</th>
+                        </tr>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-gray-200">
+                        {standardPrints.map((sp) => (
+                            <tr key={sp.id}>
+                                <td className="px-4 py-2 text-sm text-gray-900">{sp.description}</td>
+                                <td className="px-4 py-2 text-right text-sm font-mono text-gray-900">{(sp.price || 0).toFixed(2)} €</td>
+                                <td className="px-4 py-2 text-right">
+                                    <button
+                                        type="button"
+                                        onClick={() => removeStandardPrint(sp.id)}
+                                        className="text-red-600 hover:text-red-900"
+                                        title="Löschen"
+                                    >
+                                        <Trash2 size={16} />
+                                    </button>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        ) : (
+            <p className="text-sm text-gray-500 text-center py-4 bg-gray-50 rounded border border-dashed mb-4">
+                Noch keine Standarddrucke hinterlegt.
+            </p>
+        )}
+
+        <button
+            onClick={handleSaveStandardPrints}
+            className="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700"
+        >
+            Standarddrucke speichern
+        </button>
       </div>
 
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">

@@ -1787,6 +1787,28 @@ try {
     console.error('Migration error (order_items image):', e);
   }
 
+  // 💰 Rabatt (%) je Bestellposition (Auftragsbestätigung)
+  try {
+    const orderItemColsDiscount = db.prepare("PRAGMA table_info(order_items)").all() as any[];
+    if (!orderItemColsDiscount.some(col => col.name === 'discount_percent')) {
+      console.log('Migrating database: Adding discount_percent to order_items table');
+      db.exec('ALTER TABLE order_items ADD COLUMN discount_percent DECIMAL(5, 2) DEFAULT 0');
+    }
+  } catch (e) {
+    console.error('Migration error (order_items discount_percent):', e);
+  }
+
+  // 🖨️ Druckpreise je Auftrag (JSON-Liste: Beschreibung, Anzahl, Einzelpreis)
+  try {
+    const orderColsPrintCosts = db.prepare("PRAGMA table_info(orders)").all() as any[];
+    if (!orderColsPrintCosts.some(col => col.name === 'print_costs')) {
+      console.log('Migrating database: Adding print_costs to orders table');
+      db.exec('ALTER TABLE orders ADD COLUMN print_costs TEXT');
+    }
+  } catch (e) {
+    console.error('Migration error (orders print_costs):', e);
+  }
+
   // 📁 Ordner-Struktur für Druckdaten (Kundendetail, Archiv, Auftragsansicht)
   try {
     db.exec(`

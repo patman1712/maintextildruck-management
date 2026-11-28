@@ -1,7 +1,9 @@
 import { useMemo, useState, useEffect } from "react";
-import { Upload, Plus, X, User, Calendar, FileText, ShoppingCart, Trash2, Package, Shield, Layers, Edit } from "lucide-react";
-import { useAppStore, Order } from "@/store";
+import { Upload, Plus, X, User, Calendar, FileText, ShoppingCart, Trash2, Package, Shield, Layers, Edit, Printer } from "lucide-react";
+import { useAppStore, Order, PrintCost } from "@/store";
 import { useNavigate } from "react-router-dom";
+
+const euro = (n: number) => `${(Number.isFinite(n) ? n : 0).toFixed(2)} €`;
 
 interface CustomerProduct {
     id: string;
@@ -190,7 +192,8 @@ export default function NewOrder() {
     size: '',
     quantity: 1,
     notes: '',
-    price: ''
+    price: '',
+    discountPercent: 0
   });
 
   const handleAddItem = () => {
@@ -214,7 +217,8 @@ export default function NewOrder() {
             size: '',
             quantity: 1,
             notes: '',
-            price: ''
+            price: '',
+            discountPercent: 0
         });
     }
   };
@@ -229,7 +233,8 @@ export default function NewOrder() {
         size: item.size,
         quantity: item.quantity,
         notes: item.notes || '',
-        price: item.price || ''
+        price: item.price || '',
+        discountPercent: item.discountPercent || 0
     });
     setEditingIndex(index);
   };
@@ -243,13 +248,54 @@ export default function NewOrder() {
         size: '',
         quantity: 1,
         notes: '',
-        price: ''
+        price: '',
+        discountPercent: 0
     });
     setEditingIndex(null);
   };
 
   const removeOrderItem = (index: number) => {
     setOrderItems(orderItems.filter((_, i) => i !== index));
+  };
+
+  // --- Druckpreise (Auftragsbestätigung) ---
+  const [printCosts, setPrintCosts] = useState<PrintCost[]>([]);
+  const [standardPrints, setStandardPrints] = useState<{ id: string; description: string; price: number }[]>([]);
+  const [manualPrint, setManualPrint] = useState({ description: '', quantity: 1, unitPrice: 0 });
+
+  useEffect(() => {
+    fetch('/api/settings')
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && data.settings?.standard_prints) {
+          try {
+            const parsed = JSON.parse(data.settings.standard_prints);
+            if (Array.isArray(parsed)) setStandardPrints(parsed);
+          } catch {}
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const printTotal = (p: PrintCost) => (p.quantity || 0) * (p.unitPrice || 0);
+  const printCostsSum = printCosts.reduce((sum, p) => sum + printTotal(p), 0);
+
+  const addStandardPrint = (sp: { id: string; description: string; price: number }) => {
+    setPrintCosts(prev => [...prev, { id: Math.random().toString(36).substr(2, 9), description: sp.description, quantity: 1, unitPrice: sp.price || 0 }]);
+  };
+
+  const addManualPrint = () => {
+    if (!manualPrint.description.trim()) return;
+    setPrintCosts(prev => [...prev, { id: Math.random().toString(36).substr(2, 9), description: manualPrint.description.trim(), quantity: manualPrint.quantity || 1, unitPrice: manualPrint.unitPrice || 0 }]);
+    setManualPrint({ description: '', quantity: 1, unitPrice: 0 });
+  };
+
+  const updatePrintCost = (pid: string, updates: Partial<PrintCost>) => {
+    setPrintCosts(prev => prev.map(p => p.id === pid ? { ...p, ...updates } : p));
+  };
+
+  const removePrintCost = (pid: string) => {
+    setPrintCosts(prev => prev.filter(p => p.id !== pid));
   };
 
   const handleCustomerSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -596,7 +642,8 @@ export default function NewOrder() {
           createdAt: new Date().toISOString().split('T')[0],
           description: description,
           employees: selectedEmployees,
-          files: uploadedFiles
+          files: uploadedFiles,
+          printCosts: printCosts
         };
 
         await addOrder(newOrder);
@@ -612,7 +659,8 @@ export default function NewOrder() {
                     size: item.size,
                     quantity: item.quantity,
                     notes: item.notes,
-                    price: item.price
+                    price: item.price === '' ? 0 : Number(item.price),
+                    discountPercent: item.discountPercent || 0
                 });
             }
         }
@@ -1670,7 +1718,20 @@ export default function NewOrder() {
                         onChange={(e) => setNewItem({...newItem, price: e.target.value})}
                     />
                 </div>
-                <div className="md:col-span-3">
+                <div className="md:col-span-1">
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Rabatt (%)</label>
+                    <input 
+                        type="number" 
+                        min="0"
+                        max="100"
+                        step="0.1"
+                        className="w-full border-gray-300 rounded-md shadow-sm text-sm p-2 text-right"
+                        placeholder="0"
+                        value={newItem.discountPercent || ''}
+                        onChange={(e) => setNewItem({...newItem, discountPercent: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0))})}
+                    />
+                </div>
+                <div className="md:col-span-2">
                     <label className="block text-xs font-medium text-gray-700 mb-1">Notizen (Optional)</label>
                     <input 
                         type="text" 
@@ -1721,13 +1782,17 @@ export default function NewOrder() {
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Artikel / Farbe</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Größe / Anzahl</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lieferant</th>
-                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Preis</th>
+                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Einzelpreis</th>
+                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Rabatt</th>
+                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Gesamt</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Notiz</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Aktion</th>
                         </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                        {orderItems.map((item, index) => (
+                        {orderItems.map((item, index) => {
+                            const lineTotal = (item.quantity || 0) * (Number(item.price) || 0) * (1 - (item.discountPercent || 0) / 100);
+                            return (
                             <tr key={index}>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{item.itemName}</td>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900 font-bold">
@@ -1737,8 +1802,10 @@ export default function NewOrder() {
                                     {suppliers.find(s => s.id === item.supplierId)?.name || 'Unbekannt'}
                                 </td>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900 text-right font-mono">
-                                    {item.price ? `${Number(item.price).toFixed(2)} €` : '-'}
+                                    {item.price ? `${Number(item.price).toFixed(2)} €` : '—'}
                                 </td>
+                                <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900 text-right">{item.discountPercent ? `${item.discountPercent} %` : '—'}</td>
+                                <td className="px-4 py-2 whitespace-nowrap text-sm font-semibold text-gray-900 text-right">{item.price ? euro(lineTotal) : '—'}</td>
                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500 italic">{item.notes}</td>
                                 <td className="px-4 py-2 whitespace-nowrap text-right text-sm font-medium">
                                     <div className="flex justify-end space-x-2">
@@ -1761,8 +1828,18 @@ export default function NewOrder() {
                                     </div>
                                 </td>
                             </tr>
-                        ))}
+                            );
+                        })}
                     </tbody>
+                    <tfoot className="bg-gray-50">
+                        <tr>
+                            <td colSpan={5} className="px-4 py-3 text-right text-sm font-medium text-gray-600">Summe Ware</td>
+                            <td className="px-4 py-3 text-right text-sm font-bold text-gray-900">
+                                {euro(orderItems.reduce((sum, item) => sum + (item.quantity || 0) * (Number(item.price) || 0) * (1 - (item.discountPercent || 0) / 100), 0))}
+                            </td>
+                            <td colSpan={2}></td>
+                        </tr>
+                    </tfoot>
                 </table>
             </div>
           ) : (
@@ -1770,6 +1847,161 @@ export default function NewOrder() {
                 Keine Ware hinzugefügt.
             </p>
           )}
+
+        {/* Section: Druckpreise */}
+        <div>
+          <h3 className="text-lg font-semibold text-slate-700 mb-4 border-b pb-2 flex items-center">
+            <Printer className="mr-2 text-red-600" size={20} />
+            Druckpreise
+          </h3>
+
+          {standardPrints.length > 0 && (
+            <div className="mb-4">
+              <p className="text-xs font-medium text-gray-600 mb-2">Standarddrucke (anklicken zum Übernehmen)</p>
+              <div className="flex flex-wrap gap-2">
+                {standardPrints.map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() => addStandardPrint(sp)}
+                    className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-100 transition-colors"
+                  >
+                    <Plus size={12} className="mr-1" />
+                    {sp.description} · {euro(sp.price || 0)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="bg-gray-50 p-4 rounded-lg border border-gray-200 mb-4">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+              <div className="md:col-span-6">
+                <label className="block text-xs font-medium text-gray-700 mb-1">Beschreibung</label>
+                <input
+                  type="text"
+                  className="w-full border-gray-300 rounded-md shadow-sm text-sm p-2"
+                  placeholder="z.B. Siebdruck 1-farbig"
+                  value={manualPrint.description}
+                  onChange={(e) => setManualPrint({ ...manualPrint, description: e.target.value })}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-gray-700 mb-1">Anzahl</label>
+                <input
+                  type="number"
+                  min="1"
+                  className="w-full border-gray-300 rounded-md shadow-sm text-sm p-2 text-center font-bold"
+                  value={manualPrint.quantity}
+                  onChange={(e) => setManualPrint({ ...manualPrint, quantity: parseInt(e.target.value) || 1 })}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-gray-700 mb-1">Preis (€)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className="w-full border-gray-300 rounded-md shadow-sm text-sm p-2 text-right"
+                  placeholder="0.00"
+                  value={manualPrint.unitPrice || ''}
+                  onChange={(e) => setManualPrint({ ...manualPrint, unitPrice: parseFloat(e.target.value) || 0 })}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <button
+                  type="button"
+                  onClick={addManualPrint}
+                  disabled={!manualPrint.description.trim()}
+                  className="w-full bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-md text-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+                >
+                  <Plus size={16} className="mr-1" />
+                  Hinzufügen
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {printCosts.length > 0 ? (
+            <div className="overflow-x-auto border rounded-lg">
+              <table className="min-w-full divide-y divide-gray-200">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Beschreibung</th>
+                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Anzahl</th>
+                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Preis</th>
+                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Gesamt</th>
+                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Aktion</th>
+                  </tr>
+                </thead>
+                <tbody className="bg-white divide-y divide-gray-200">
+                  {printCosts.map((p) => (
+                    <tr key={p.id}>
+                      <td className="px-4 py-2">
+                        <input
+                          type="text"
+                          className="w-full border-gray-300 rounded-md shadow-sm text-sm p-1"
+                          value={p.description}
+                          onChange={(e) => updatePrintCost(p.id, { description: e.target.value })}
+                        />
+                      </td>
+                      <td className="px-4 py-2">
+                        <input
+                          type="number"
+                          min="1"
+                          className="w-20 border-gray-300 rounded-md shadow-sm text-sm p-1 text-center font-bold ml-auto block"
+                          value={p.quantity}
+                          onChange={(e) => updatePrintCost(p.id, { quantity: parseInt(e.target.value) || 1 })}
+                        />
+                      </td>
+                      <td className="px-4 py-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          className="w-24 border-gray-300 rounded-md shadow-sm text-sm p-1 text-right ml-auto block"
+                          value={p.unitPrice || ''}
+                          onChange={(e) => updatePrintCost(p.id, { unitPrice: parseFloat(e.target.value) || 0 })}
+                        />
+                      </td>
+                      <td className="px-4 py-2 whitespace-nowrap text-sm font-semibold text-gray-900 text-right">{euro(printTotal(p))}</td>
+                      <td className="px-4 py-2 whitespace-nowrap text-right">
+                        <button
+                          type="button"
+                          onClick={() => removePrintCost(p.id)}
+                          className="text-red-600 hover:text-red-900"
+                          title="Löschen"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-gray-50">
+                  <tr>
+                    <td colSpan={3} className="px-4 py-3 text-right text-sm font-medium text-gray-600">Summe Druckpreise</td>
+                    <td className="px-4 py-3 text-right text-sm font-bold text-gray-900">{euro(printCostsSum)}</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500 text-center py-4 bg-gray-50 rounded border border-dashed">
+                Noch keine Druckpreise erfasst.
+            </p>
+          )}
+
+          {(orderItems.length > 0 || printCosts.length > 0) && (
+            <div className="mt-4 flex justify-end">
+              <div className="text-sm text-gray-500 mr-4 self-center">Gesamt (Ware + Druck):</div>
+              <div className="text-lg font-bold text-gray-900">
+                {euro(
+                  orderItems.reduce((sum, item) => sum + (item.quantity || 0) * (Number(item.price) || 0) * (1 - (item.discountPercent || 0) / 100), 0) + printCostsSum
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Section 5: Description */}
         <div>

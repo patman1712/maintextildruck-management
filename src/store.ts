@@ -43,12 +43,20 @@ export interface OrderItem {
   quantity: number;
   notes?: string;
   price?: number;
+  discountPercent?: number;
   status: 'pending' | 'ordered' | 'received';
   orderedBy?: string;
   orderedAt?: string;
   receivedBy?: string;
   receivedAt?: string;
   createdAt?: string;
+}
+
+export interface PrintCost {
+  id: string;
+  description: string;
+  quantity: number;
+  unitPrice: number;
 }
 
 export interface Order {
@@ -81,6 +89,7 @@ export interface Order {
     quantity?: number;
   }[];
   orderItems?: OrderItem[]; // New field
+  printCosts?: PrintCost[]; // Druckpreise (Auftragsbestätigung)
   approvalStatus?: 'pending' | 'approved' | 'rejected';
   approvedBy?: string;
   approvedAt?: string;
@@ -426,6 +435,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         pickup_compartment: o.pickup_compartment ?? o.pickupCompartment ?? null,
         pickup_status: o.pickup_status ?? o.pickupStatus ?? null,
         dtf_printed_at: o.dtf_printed_at ?? o.dtfPrintedAt ?? null,
+        printCosts: o.printCosts || [],
         orderItems: (itemsByOrderId[o.id] || []).map((i: any) => ({
                 id: i.id,
                 orderId: i.order_id,
@@ -439,6 +449,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 quantity: i.quantity,
                 notes: i.notes,
                 price: i.price,
+                discountPercent: i.discount_percent,
                 status: i.status,
                 orderedBy: i.ordered_by,
                 orderedAt: i.ordered_at,
@@ -553,7 +564,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         pickup_code: order.pickup_code || null,
         pickup_compartment: order.pickup_compartment || null,
         pickup_status: order.pickup_status || null,
-        dtf_printed_at: order.dtf_printed_at || null
+        dtf_printed_at: order.dtf_printed_at || null,
+        print_costs: order.printCosts || []
       };
 
       await fetch('/api/orders', {
@@ -755,6 +767,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (updatedOrder.pickup_compartment !== undefined) updatePayload.pickup_compartment = updatedOrder.pickup_compartment;
       if (updatedOrder.pickup_status !== undefined) updatePayload.pickup_status = updatedOrder.pickup_status;
       if (updatedOrder.dtf_printed_at !== undefined) updatePayload.dtf_printed_at = updatedOrder.dtf_printed_at;
+      if (updatedOrder.printCosts !== undefined) updatePayload.print_costs = updatedOrder.printCosts;
       if (updatedOrder.steps) {
         if (updatedOrder.steps.processing !== undefined) updatePayload.processing = updatedOrder.steps.processing;
         if (updatedOrder.steps.produced !== undefined) updatePayload.produced = updatedOrder.steps.produced;
@@ -825,7 +838,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             size: item.size,
             quantity: item.quantity,
             notes: item.notes,
-            price: item.price
+            price: item.price,
+            discount_percent: item.discountPercent
         })
       });
       const data = await res.json();
@@ -886,6 +900,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (updates.quantity !== undefined) payload.quantity = updates.quantity;
       if (updates.notes !== undefined) payload.notes = updates.notes;
       if (updates.price !== undefined) payload.price = updates.price;
+      if (updates.discountPercent !== undefined) payload.discount_percent = updates.discountPercent;
       if (updates.status !== undefined) payload.status = updates.status;
       if ((updates as any).updatedBy) payload.updatedBy = (updates as any).updatedBy;
 
@@ -932,6 +947,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                               quantity: i.quantity,
                               notes: i.notes,
                               price: i.price,
+                              discountPercent: i.discount_percent,
                               status: i.status,
                               orderedBy: i.ordered_by,
                               orderedAt: i.ordered_at,
