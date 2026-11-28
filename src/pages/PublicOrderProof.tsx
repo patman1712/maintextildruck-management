@@ -9,6 +9,7 @@ interface PrintCost {
   description: string;
   quantity: number;
   unitPrice: number;
+  discountPercent?: number;
 }
 
 interface PublicOrder {
@@ -232,7 +233,8 @@ export default function PublicOrderProof() {
                       <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Beschreibung</th>
                       <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Anzahl</th>
                       <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Einzelpreis</th>
-                      <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Gesamt</th>
+                      <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Rabatt</th>
+                      <th className="px-6 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Endpreis</th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
@@ -241,15 +243,16 @@ export default function PublicOrderProof() {
                         <td className="px-6 py-4 font-medium text-gray-900">{p.description}</td>
                         <td className="px-6 py-4 text-right text-gray-900">{p.quantity}</td>
                         <td className="px-6 py-4 text-right font-mono text-gray-900">{euro(p.unitPrice)}</td>
-                        <td className="px-6 py-4 text-right font-semibold text-gray-900">{euro((p.quantity || 0) * (p.unitPrice || 0))}</td>
+                        <td className="px-6 py-4 text-right text-gray-900">{p.discountPercent ? `${p.discountPercent} %` : '—'}</td>
+                        <td className="px-6 py-4 text-right font-semibold text-gray-900">{euro((p.quantity || 0) * (p.unitPrice || 0) * (1 - (p.discountPercent || 0) / 100))}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot className="bg-gray-50">
                     <tr>
-                      <td colSpan={3} className="px-6 py-3 text-right text-sm font-medium text-gray-600">Summe Druckpreise</td>
+                      <td colSpan={4} className="px-6 py-3 text-right text-sm font-medium text-gray-600">Summe Druckpreise</td>
                       <td className="px-6 py-3 text-right text-sm font-bold text-gray-900">
-                        {euro(order.printCosts.reduce((sum, p) => sum + (p.quantity || 0) * (p.unitPrice || 0), 0))}
+                        {euro(order.printCosts.reduce((sum, p) => sum + (p.quantity || 0) * (p.unitPrice || 0) * (1 - (p.discountPercent || 0) / 100), 0))}
                       </td>
                     </tr>
                   </tfoot>
@@ -261,7 +264,7 @@ export default function PublicOrderProof() {
           {/* Gesamtsumme */}
           {(() => {
             const wareSum = items.reduce((sum: number, item: any) => sum + (item.quantity || 0) * (Number(item.price) || 0) * (1 - (Number(item.discount_percent) || 0) / 100), 0);
-            const printSum = (order.printCosts || []).reduce((sum: number, p: PrintCost) => sum + (p.quantity || 0) * (p.unitPrice || 0), 0);
+            const printSum = (order.printCosts || []).reduce((sum: number, p: PrintCost) => sum + (p.quantity || 0) * (p.unitPrice || 0) * (1 - (p.discountPercent || 0) / 100), 0);
             if (wareSum === 0 && printSum === 0) return null;
             return (
               <div className="border-t pt-4 flex flex-col items-end gap-1">

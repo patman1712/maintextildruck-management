@@ -57,6 +57,7 @@ export interface PrintCost {
   description: string;
   quantity: number;
   unitPrice: number;
+  discountPercent?: number;
 }
 
 export interface Order {

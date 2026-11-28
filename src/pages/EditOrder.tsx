@@ -124,7 +124,7 @@ export default function EditOrder() {
   // --- Druckpreise (Auftragsbestätigung) ---
   const [printCosts, setPrintCosts] = useState<PrintCost[]>([]);
   const [standardPrints, setStandardPrints] = useState<{ id: string; description: string; price: number }[]>([]);
-  const [manualPrint, setManualPrint] = useState({ description: '', quantity: 1, unitPrice: 0 });
+  const [manualPrint, setManualPrint] = useState({ description: '', quantity: 1, unitPrice: 0, discountPercent: 0 });
 
   useEffect(() => {
     fetch('/api/settings')
@@ -140,17 +140,17 @@ export default function EditOrder() {
       .catch(() => {});
   }, []);
 
-  const printTotal = (p: PrintCost) => (p.quantity || 0) * (p.unitPrice || 0);
+  const printTotal = (p: PrintCost) => (p.quantity || 0) * (p.unitPrice || 0) * (1 - (p.discountPercent || 0) / 100);
   const printCostsSum = printCosts.reduce((sum, p) => sum + printTotal(p), 0);
 
   const addStandardPrint = (sp: { id: string; description: string; price: number }) => {
-    setPrintCosts(prev => [...prev, { id: Math.random().toString(36).substr(2, 9), description: sp.description, quantity: 1, unitPrice: sp.price || 0 }]);
+    setPrintCosts(prev => [...prev, { id: Math.random().toString(36).substr(2, 9), description: sp.description, quantity: 1, unitPrice: sp.price || 0, discountPercent: 0 }]);
   };
 
   const addManualPrint = () => {
     if (!manualPrint.description.trim()) return;
-    setPrintCosts(prev => [...prev, { id: Math.random().toString(36).substr(2, 9), description: manualPrint.description.trim(), quantity: manualPrint.quantity || 1, unitPrice: manualPrint.unitPrice || 0 }]);
-    setManualPrint({ description: '', quantity: 1, unitPrice: 0 });
+    setPrintCosts(prev => [...prev, { id: Math.random().toString(36).substr(2, 9), description: manualPrint.description.trim(), quantity: manualPrint.quantity || 1, unitPrice: manualPrint.unitPrice || 0, discountPercent: manualPrint.discountPercent || 0 }]);
+    setManualPrint({ description: '', quantity: 1, unitPrice: 0, discountPercent: 0 });
   };
 
   const updatePrintCost = (pid: string, updates: Partial<PrintCost>) => {
@@ -1309,7 +1309,7 @@ export default function EditOrder() {
                     />
                 </div>
                 <div className="md:col-span-1">
-                    <label className="block text-xs font-medium text-gray-700 mb-1">Preis (€)</label>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Einzelpreis (€)</label>
                     <input 
                         type="number" 
                         step="0.01"
@@ -1333,6 +1333,12 @@ export default function EditOrder() {
                     />
                 </div>
                 <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Endpreis</label>
+                    <div className="w-full border border-gray-200 bg-gray-100 rounded-md text-sm p-2 text-right font-semibold text-gray-800">
+                        {euro((newItem.quantity || 0) * (newItem.price || 0) * (1 - (newItem.discountPercent || 0) / 100))}
+                    </div>
+                </div>
+                <div className="md:col-span-12">
                     <label className="block text-xs font-medium text-gray-700 mb-1">Notizen (Optional)</label>
                     <input 
                         type="text" 
@@ -1385,7 +1391,7 @@ export default function EditOrder() {
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lieferant</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Einzelpreis</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Rabatt</th>
-                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Gesamt</th>
+                            <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Endpreis</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Notiz</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
                             <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Aktion</th>
@@ -1487,7 +1493,7 @@ export default function EditOrder() {
 
           <div className="bg-gray-50 p-4 rounded-lg border border-gray-200 mb-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-              <div className="md:col-span-6">
+              <div className="md:col-span-4">
                 <label className="block text-xs font-medium text-gray-700 mb-1">Beschreibung</label>
                 <input
                   type="text"
@@ -1519,6 +1525,19 @@ export default function EditOrder() {
                 />
               </div>
               <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-gray-700 mb-1">Rabatt (%)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  className="w-full border-gray-300 rounded-md shadow-sm text-sm p-2 text-right"
+                  placeholder="0"
+                  value={manualPrint.discountPercent || ''}
+                  onChange={(e) => setManualPrint({ ...manualPrint, discountPercent: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)) })}
+                />
+              </div>
+              <div className="md:col-span-2">
                 <button
                   type="button"
                   onClick={addManualPrint}
@@ -1539,8 +1558,9 @@ export default function EditOrder() {
                   <tr>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Beschreibung</th>
                     <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Anzahl</th>
-                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Preis</th>
-                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Gesamt</th>
+                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Einzelpreis</th>
+                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Rabatt</th>
+                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Endpreis</th>
                     <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Aktion</th>
                   </tr>
                 </thead>
@@ -1573,6 +1593,17 @@ export default function EditOrder() {
                           onChange={(e) => updatePrintCost(p.id, { unitPrice: parseFloat(e.target.value) || 0 })}
                         />
                       </td>
+                      <td className="px-4 py-2">
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.1"
+                          className="w-20 border-gray-300 rounded-md shadow-sm text-sm p-1 text-right ml-auto block"
+                          value={p.discountPercent || ''}
+                          onChange={(e) => updatePrintCost(p.id, { discountPercent: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)) })}
+                        />
+                      </td>
                       <td className="px-4 py-2 whitespace-nowrap text-sm font-semibold text-gray-900 text-right">{euro(printTotal(p))}</td>
                       <td className="px-4 py-2 whitespace-nowrap text-right">
                         <button
@@ -1589,7 +1620,7 @@ export default function EditOrder() {
                 </tbody>
                 <tfoot className="bg-gray-50">
                   <tr>
-                    <td colSpan={3} className="px-4 py-3 text-right text-sm font-medium text-gray-600">Summe Druckpreise</td>
+                    <td colSpan={4} className="px-4 py-3 text-right text-sm font-medium text-gray-600">Summe Druckpreise</td>
                     <td className="px-4 py-3 text-right text-sm font-bold text-gray-900">{euro(printCostsSum)}</td>
                     <td></td>
                   </tr>
