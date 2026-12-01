@@ -164,7 +164,7 @@ export default function PublicOrderProof() {
                     className="group border rounded-lg overflow-hidden cursor-pointer hover:shadow-lg transition-all bg-gray-50 relative"
                     onClick={() => setLightboxImage(file.url)}
                   >
-                    <div className="aspect-square flex items-center justify-center p-2 bg-white">
+                    <div className="aspect-square flex items-center justify-center p-2 bg-[#00a651]">
                        <img src={file.url} alt={file.name} className="max-w-full max-h-full object-contain" />
                     </div>
                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center">
@@ -473,8 +473,8 @@ export default function PublicOrderProof() {
       {/* Lightbox */}
       {lightboxImage && (
         <div className="fixed inset-0 bg-black/90 z-[100] flex items-center justify-center p-4 backdrop-blur-sm" onClick={() => setLightboxImage(null)}>
-          <div className="relative max-w-full max-h-full" onClick={e => e.stopPropagation()}>
-            <img src={lightboxImage} className="max-w-full max-h-[90vh] object-contain rounded shadow-2xl" />
+          <div className="relative max-w-full max-h-full bg-[#00a651] p-3 rounded shadow-2xl" onClick={e => e.stopPropagation()}>
+            <img src={lightboxImage} className="max-w-full max-h-[90vh] object-contain" />
             <button 
                 className="absolute -top-4 -right-4 bg-white text-black rounded-full p-2 hover:bg-gray-200 shadow-lg transform hover:scale-110 transition-all" 
                 onClick={() => setLightboxImage(null)}
