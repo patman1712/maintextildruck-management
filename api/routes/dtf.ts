@@ -13,6 +13,17 @@ const execFileAsync = promisify(execFile);
 
 const router = Router();
 
+// Vorkasse-/Überweisungsaufträge gelten erst nach Zahlungseingang als bezahlt.
+const isVorkasseUnpaidRow = (row: { payment_method?: string | null; payment_status?: string | null }) => {
+    const method = String(row?.payment_method || '').toLowerCase().trim();
+    const isVorkasse = method === 'vorkasse' || method === 'advance' || method === 'bank_transfer'
+        || method === 'überweisung' || method === 'uberweisung'
+        || method.includes('vorkass') || method.includes('uberweis') || method.includes('bank');
+    if (!isVorkasse) return false;
+    const status = String(row?.payment_status || '').toLowerCase().trim();
+    return !(status === 'paid' || status === 'completed');
+};
+
 interface DTFFileRequest {
     url: string;
     quantity: number;
@@ -404,11 +415,17 @@ router.post('/generate', async (req: Request, res: Response) => {
             const sourceOrderIds = [...new Set([dbFile?.order_id, (f as any)?.orderId]
                 .filter((orderId): orderId is string => typeof orderId === 'string' && orderId.length > 0))];
             for (const sourceOrderId of sourceOrderIds) {
-                const sourceOrder = db.prepare('SELECT approval_token, approval_status FROM orders WHERE id = ?').get(sourceOrderId) as any;
+                const sourceOrder = db.prepare('SELECT approval_token, approval_status, payment_method, payment_status FROM orders WHERE id = ?').get(sourceOrderId) as any;
                 if (sourceOrder?.approval_token && sourceOrder.approval_status !== 'approved') {
                     return res.status(409).json({
                         success: false,
                         error: 'DTF-Druckdaten können erst nach der Kundenfreigabe bestellt werden.'
+                    });
+                }
+                if (isVorkasseUnpaidRow(sourceOrder)) {
+                    return res.status(409).json({
+                        success: false,
+                        error: 'DTF-Druckdaten können erst nach Zahlungseingang bestellt werden.'
                     });
                 }
             }

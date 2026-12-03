@@ -8,9 +8,23 @@ import fs from 'fs-extra';
 
 const router = Router();
 
-const orderAwaitsApproval = (orderId: string) => {
-  const order = db.prepare('SELECT approval_token, approval_status FROM orders WHERE id = ?').get(orderId) as any;
-  return Boolean(order?.approval_token && order.approval_status !== 'approved');
+// Vorkasse-/Überweisungsaufträge gelten erst nach Zahlungseingang als bezahlt.
+const isVorkasseUnpaidRow = (row: { payment_method?: string | null; payment_status?: string | null }) => {
+  const method = String(row?.payment_method || '').toLowerCase().trim();
+  const isVorkasse = method === 'vorkasse' || method === 'advance' || method === 'bank_transfer'
+    || method === 'überweisung' || method === 'uberweisung'
+    || method.includes('vorkass') || method.includes('uberweis') || method.includes('bank');
+  if (!isVorkasse) return false;
+  const status = String(row?.payment_status || '').toLowerCase().trim();
+  return !(status === 'paid' || status === 'completed');
+};
+
+// Ware und Druckdaten dürfen erst nach Kundenfreigabe UND Zahlungseingang bestellt werden.
+const orderBlocksPurchasing = (orderId: string) => {
+  const order = db.prepare('SELECT approval_token, approval_status, payment_method, payment_status FROM orders WHERE id = ?').get(orderId) as any;
+  if (!order) return false;
+  if (order.approval_token && order.approval_status !== 'approved') return true;
+  return isVorkasseUnpaidRow(order);
 };
 
 // GET all orders
@@ -876,8 +890,8 @@ router.post('/:orderId/items/:itemId/split', (req: Request, res: Response) => {
   }
 
   try {
-      if (orderAwaitsApproval(orderId)) {
-          return res.status(409).json({ success: false, error: 'Ware kann erst nach der Kundenfreigabe bearbeitet werden.' });
+      if (orderBlocksPurchasing(orderId)) {
+          return res.status(409).json({ success: false, error: 'Ware kann erst nach Kundenfreigabe bzw. Zahlungseingang bearbeitet werden.' });
       }
 
       // 1. Get original item
@@ -972,8 +986,8 @@ router.put('/:orderId/items/:itemId', (req: Request, res: Response) => {
   const updates = req.body;
   
   try {
-    if (updates.status && updates.status !== 'pending' && orderAwaitsApproval(orderId)) {
-      return res.status(409).json({ success: false, error: 'Ware kann erst nach der Kundenfreigabe bestellt werden.' });
+    if (updates.status && updates.status !== 'pending' && orderBlocksPurchasing(orderId)) {
+      return res.status(409).json({ success: false, error: 'Ware kann erst nach Kundenfreigabe bzw. Zahlungseingang bestellt werden.' });
     }
 
     const fields = [];

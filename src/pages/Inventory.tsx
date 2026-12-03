@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useAppStore, Supplier, OrderItem } from '@/store';
+import { isVorkasseUnpaid } from '@/lib/utils';
 import { Plus, Edit, Edit2, Trash2, Globe, Hash, FileText, ShoppingCart, Truck, ExternalLink, CheckCircle, Clock, Mail, RotateCcw, Search, User, Package, ChevronDown, ChevronRight, Save, X, Scissors } from 'lucide-react';
 
 export default function Inventory() {
@@ -670,8 +671,8 @@ function OrdersTab({ showCompleted }: { showCompleted: boolean }) {
         // Orders with an approval link stay out of purchasing until the customer approves.
         if (order.approvalToken && order.approvalStatus !== 'approved') return;
 
-        // Skip unpaid "vorkasse" orders
-        if (order.paymentMethod?.toLowerCase() === 'vorkasse' && order.paymentStatus !== 'paid') return;
+        // Unbezahlte Vorkasse-/Überweisungsaufträge erst nach Zahlungseingang bestellen.
+        if (isVorkasseUnpaid(order)) return;
 
         if (order.orderItems) {
             order.orderItems.forEach(item => {

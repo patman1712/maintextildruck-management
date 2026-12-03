@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useAppStore } from "@/store";
+import { isVorkasseUnpaid } from "@/lib/utils";
 import { Printer, Upload, Download, Trash2, FileText, Check, AlertCircle, Package, ChevronDown, ChevronRight, Search, User, RotateCcw, Info } from "lucide-react";
 
 export default function DTFOrdering() {
@@ -107,9 +108,18 @@ export default function DTFOrdering() {
   // Extract all available print files from ALL orders
   const awaitingApproval = (order: typeof orders[number]) =>
     Boolean(order.approvalToken && order.approvalStatus !== 'approved');
+  // Unbezahlte Vorkasse-Aufträge erscheinen erst nach Zahlungseingang.
+  const awaitingPayment = (order: typeof orders[number]) => isVorkasseUnpaid(order);
   const awaitingApprovalFileUrls = new Set(
     orders
       .filter(awaitingApproval)
+      .flatMap(order => (order.files || [])
+        .filter(f => f.type === 'print' && f.url)
+        .map(f => String(f.url)))
+  );
+  const awaitingPaymentFileUrls = new Set(
+    orders
+      .filter(awaitingPayment)
       .flatMap(order => (order.files || [])
         .filter(f => f.type === 'print' && f.url)
         .map(f => String(f.url)))
@@ -118,11 +128,15 @@ export default function DTFOrdering() {
   useEffect(() => {
     setSelectedFiles(prev => prev.filter(file => {
       const sourceOrder = orders.find(order => order.id === file.orderId);
-      return !(sourceOrder && awaitingApproval(sourceOrder)) && !awaitingApprovalFileUrls.has(file.url);
+      return !(sourceOrder && (awaitingApproval(sourceOrder) || awaitingPayment(sourceOrder)))
+        && !awaitingApprovalFileUrls.has(file.url)
+        && !awaitingPaymentFileUrls.has(file.url);
     }));
   }, [orders]);
 
-  const allFilesRaw = orders.filter(order => !awaitingApproval(order)).flatMap(order =>
+  const allFilesRaw = orders
+    .filter(order => !awaitingApproval(order) && !awaitingPayment(order))
+    .flatMap(order =>
     (order.files || [])
       .filter(f => f.type === 'print')
       .map(f => ({
@@ -160,6 +174,7 @@ export default function DTFOrdering() {
   const regularOrders = orders
     .filter(o => o.id !== 'inventory-manual' && o.id !== 'dtf-manual-queue')
     .filter(o => !awaitingApproval(o))
+    .filter(o => !awaitingPayment(o))
     .filter(o => o.status !== 'completed' && o.status !== 'cancelled' && o.status !== 'archived')
     .filter(o => {
         // Check if there are ANY print files that are NOT yet ordered
