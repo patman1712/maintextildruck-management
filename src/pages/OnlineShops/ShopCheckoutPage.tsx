@@ -6,6 +6,7 @@ import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
 import { Shop } from '../../store';
 import { useShopStore } from '../../shopStore';
 import { ShopTemplate } from './template/templateEngine';
+import { getCategoryAccess } from './categoryAccess';
 
 interface ShopContext {
   shop: Shop;
@@ -266,6 +267,7 @@ const ShopCheckoutPage: React.FC = () => {
           shippingCosts: shipping,
           shipping_method: selectedShippingMethod,
           voucherCode: voucher?.code || null,
+          categoryAccess: getCategoryAccess(shop.id),
           agbAccepted: true
         })
       });

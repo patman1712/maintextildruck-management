@@ -1,10 +1,11 @@
 
 import React, { useEffect, useState } from 'react';
 import { useOutletContext, useParams, Link } from 'react-router-dom';
-import { ChevronRight, Heart, ChevronLeft, ChevronDown, Eye } from 'lucide-react';
+import { ChevronRight, Heart, ChevronLeft, ChevronDown, Eye, Lock, KeyRound } from 'lucide-react';
 import { Shop, ShopCategory } from '../../store';
 import { ProductTile } from './components/ProductTile';
 import { ShopTemplate } from './template/templateEngine';
+import { categoryAccessHeaders, saveCategoryAccess } from './categoryAccess';
 
 interface ShopContext {
   shop: Shop;
@@ -44,10 +45,79 @@ const ShopCategoryPage: React.FC = () => {
   const { shop, categories, primaryColor, shopBaseUrl, template, customTemplateActive, templateContext } = useOutletContext<ShopContext>();
   const [products, setProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [accessChecked, setAccessChecked] = useState(false);
+  const [categoryAccessStatus, setCategoryAccessStatus] = useState<Record<string, boolean>>({});
+  const [password, setPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
   
   // Find current category and its hierarchy
   const currentCategory = categories.find(c => c.slug === categorySlug);
   const parentCategory = currentCategory?.parent_id ? categories.find(c => c.id === currentCategory.parent_id) : null;
+  const requiredCategoryIds = (() => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    let current = currentCategory;
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      ids.push(current.id);
+      const parentId = current.parent_id;
+      current = parentId ? categories.find(category => category.id === parentId) : undefined;
+    }
+    return ids;
+  })();
+  const lockedCategory = requiredCategoryIds
+    .map(id => categories.find(category => category.id === id))
+    .find(category => category?.is_password_protected && !categoryAccessStatus[category.id]);
+
+  useEffect(() => {
+    let active = true;
+    setAccessChecked(false);
+    setCategoryAccessStatus({});
+    if (!currentCategory) {
+      setAccessChecked(true);
+      return () => { active = false; };
+    }
+    fetch(`/api/shops/${shop.id}/categories`, { headers: categoryAccessHeaders(shop.id) })
+      .then(res => res.json())
+      .then(data => {
+        if (!active || !data.success || !Array.isArray(data.data)) return;
+        setCategoryAccessStatus(Object.fromEntries(
+          data.data.map((category: any) => [category.id, !category.is_password_protected || category.access_granted])
+        ));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAccessChecked(true);
+      });
+    return () => { active = false; };
+  }, [shop.id, currentCategory?.id]);
+
+  const handleUnlockCategory = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!lockedCategory) return;
+    setUnlocking(true);
+    setPasswordError('');
+    try {
+      const res = await fetch(`/api/shops/${shop.id}/categories/${encodeURIComponent(lockedCategory.slug)}/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.token) {
+        setPasswordError(data.error || 'Die Kategorie konnte nicht freigeschaltet werden.');
+        return;
+      }
+      saveCategoryAccess(shop.id, lockedCategory.id, data.token);
+      setCategoryAccessStatus(prev => ({ ...prev, [lockedCategory.id]: true }));
+      setPassword('');
+    } catch {
+      setPasswordError('Verbindung fehlgeschlagen. Bitte erneut versuchen.');
+    } finally {
+      setUnlocking(false);
+    }
+  };
   
   // Sidebar logic: Get top level categories
   const topLevelCategories = categories.filter(c => !c.parent_id).sort((a, b) => a.sort_order - b.sort_order);
@@ -55,10 +125,15 @@ const ShopCategoryPage: React.FC = () => {
   useEffect(() => {
     const fetchProducts = async () => {
       setLoading(true);
+      if (!accessChecked || lockedCategory) {
+        setProducts([]);
+        setLoading(false);
+        return;
+      }
       try {
         const res = await fetch(`/api/shops/${shop.id}/products`, {
             cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id) }
         });
         const data = await res.json();
         if (data.success) {
@@ -99,9 +174,53 @@ const ShopCategoryPage: React.FC = () => {
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [shop.id, categorySlug, currentCategory, categories]);
+  }, [shop.id, categorySlug, currentCategory, categories, accessChecked, lockedCategory?.id]);
 
   if (!currentCategory && !loading) return <div className="container mx-auto p-8">Kategorie nicht gefunden.</div>;
+  if (!accessChecked || lockedCategory) {
+    return (
+      <div className="container mx-auto px-4 py-16">
+        <div className="max-w-md mx-auto rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
+          <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-700">
+            <Lock size={26} />
+          </div>
+          <h1 className="mb-2 text-center text-2xl font-bold text-slate-900">
+            {accessChecked ? lockedCategory?.name : 'Kategorie wird geprüft'}
+          </h1>
+          <p className="mb-6 text-center text-sm text-slate-600">
+            {accessChecked ? 'Diese Kategorie ist passwortgeschützt. Bitte Passwort eingeben, um Produkte anzusehen und zu bestellen.' : 'Zugriff wird überprüft ...'}
+          </p>
+          {accessChecked && lockedCategory && (
+            <form onSubmit={handleUnlockCategory} className="space-y-3">
+              <label className="block">
+                <span className="sr-only">Kategoriepasswort</span>
+                <div className="relative">
+                  <KeyRound size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={event => setPassword(event.target.value)}
+                    placeholder="Passwort"
+                    className="w-full rounded-lg border border-slate-300 py-3 pl-10 pr-3 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200"
+                    required
+                  />
+                </div>
+              </label>
+              {passwordError && <p className="text-sm text-red-600">{passwordError}</p>}
+              <button
+                type="submit"
+                disabled={unlocking}
+                className="w-full rounded-lg bg-slate-900 px-4 py-3 font-semibold text-white hover:bg-slate-700 disabled:opacity-60"
+              >
+                {unlocking ? 'Wird geprüft ...' : 'Kategorie öffnen'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const productGrid = (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">

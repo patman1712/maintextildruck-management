@@ -5,6 +5,7 @@ import { ShoppingCart, Search, Menu, User, ChevronDown, LogOut, X, Trash2, Arrow
 import { Shop, ShopCategory } from '../../store';
 import { useShopStore } from '../../shopStore';
 import { parseTemplate, ShopTemplate, buildBaseContext } from './template/templateEngine';
+import { categoryAccessHeaders } from './categoryAccess';
 
 const ShopLayout: React.FC = () => {
   const { shopId } = useParams<{ shopId: string }>();
@@ -71,7 +72,9 @@ const ShopLayout: React.FC = () => {
             try {
                 // Use shop.id if available, otherwise identifier (might be slug/domain)
                 const targetId = shop?.id || identifier;
-                const res = await fetch(`/api/shops/${targetId}/search?q=${encodeURIComponent(searchQuery)}`);
+                const res = await fetch(`/api/shops/${targetId}/search?q=${encodeURIComponent(searchQuery)}`, {
+                  headers: categoryAccessHeaders(shop?.id || targetId)
+                });
                 const data = await res.json();
                 if (data.success) {
                     setSearchResults(data.data);
@@ -98,10 +101,12 @@ const ShopLayout: React.FC = () => {
           setActiveShop(data.data.id);
           
           // Fetch categories
-          const catRes = await fetch(`/api/shops/${data.data.id}/categories`);
+          const catRes = await fetch(`/api/shops/${data.data.id}/categories`, {
+            headers: categoryAccessHeaders(data.data.id)
+          });
           const catData = await catRes.json();
           if (catData.success) {
-            setCategories(catData.data);
+            setCategories(Array.isArray(catData.data) ? catData.data : []);
           }
 
           // Fetch Shipping Config

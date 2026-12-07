@@ -81,7 +81,9 @@ const ShopDashboard: React.FC = () => {
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   
   // Forms
-  const [newCategory, setNewCategory] = useState({ name: '', slug: '', parent_id: '', image_url: '' });
+  const [newCategory, setNewCategory] = useState({
+    name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false
+  });
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [assignProductSearch, setAssignProductSearch] = useState('');
   const [showProductModal, setShowProductModal] = useState(false);
@@ -566,7 +568,7 @@ const ShopDashboard: React.FC = () => {
     try {
       const res = await fetch(`/api/shop-management/${shopId}/categories`);
       const data = await res.json();
-      if (data.success) setCategories(data.data);
+      if (data.success) setCategories(Array.isArray(data.data) ? data.data : []);
     } catch (e) { console.error(e); }
   };
 
@@ -613,13 +615,15 @@ const ShopDashboard: React.FC = () => {
                 name: newCategory.name,
                 slug: newCategory.slug || newCategory.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
                 parent_id: newCategory.parent_id || null,
-                image_url: newCategory.image_url || null
+                image_url: newCategory.image_url || null,
+                password: newCategory.password || undefined,
+                remove_password: newCategory.remove_password
             })
           });
           const data = await res.json();
           if (data.success) {
               setCategories(categories.map(c => c.id === editingCategoryId ? data.data : c));
-              setNewCategory({ name: '', slug: '', parent_id: '', image_url: '' });
+              setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false });
               setEditingCategoryId(null);
           }
       } else {
@@ -631,13 +635,14 @@ const ShopDashboard: React.FC = () => {
                 name: newCategory.name,
                 slug: newCategory.slug || newCategory.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
                 parent_id: newCategory.parent_id || null,
-                image_url: newCategory.image_url || null
+                image_url: newCategory.image_url || null,
+                password: newCategory.password || undefined
             })
           });
           const data = await res.json();
           if (data.success) {
               setCategories([...categories, data.data]);
-              setNewCategory({ name: '', slug: '', parent_id: '', image_url: '' });
+              setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false });
           }
       }
     } catch (e) { console.error(e); }
@@ -667,7 +672,7 @@ const ShopDashboard: React.FC = () => {
         body: JSON.stringify({ parent_id: parentId, ordered_ids: orderedIds })
       });
       const data = await res.json();
-      if (data.success) setCategories(data.data);
+      if (data.success) setCategories(Array.isArray(data.data) ? data.data : []);
       else throw new Error(data.error || 'Reorder fehlgeschlagen');
     } catch (e) {
       fetchCategories();
@@ -2548,6 +2553,26 @@ const ShopDashboard: React.FC = () => {
                                     />
                                 </label>
                             </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <input
+                                    type="password"
+                                    autoComplete="new-password"
+                                    placeholder={editingCategoryId ? 'Neues Passwort (leer lassen = unverändert)' : 'Passwort (optional)'}
+                                    className="w-full border border-slate-300 rounded-lg p-2 text-sm"
+                                    value={newCategory.password}
+                                    onChange={(e) => setNewCategory({ ...newCategory, password: e.target.value })}
+                                />
+                                {editingCategoryId && categories.find(c => c.id === editingCategoryId)?.is_password_protected && (
+                                    <label className="flex items-center gap-2 text-sm text-slate-600">
+                                        <input
+                                            type="checkbox"
+                                            checked={newCategory.remove_password}
+                                            onChange={(e) => setNewCategory({ ...newCategory, remove_password: e.target.checked })}
+                                        />
+                                        Passwortschutz entfernen
+                                    </label>
+                                )}
+                            </div>
                         </div>
                         <div className="flex gap-2">
                             <button onClick={handleSaveCategory} disabled={isShopOperator && !canEditCategories} className="bg-slate-800 text-white px-4 py-2 h-10 rounded-lg hover:bg-slate-700 mb-0.5 disabled:opacity-50 disabled:cursor-not-allowed">
@@ -2557,7 +2582,7 @@ const ShopDashboard: React.FC = () => {
                                 <button 
                                     onClick={() => {
                                         setEditingCategoryId(null);
-                                        setNewCategory({ name: '', slug: '', parent_id: '', image_url: '' });
+                                        setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false });
                                     }} 
                                     className="bg-slate-100 text-slate-600 px-4 py-2 h-10 rounded-lg hover:bg-slate-200 mb-0.5"
                                 >
@@ -2590,13 +2615,14 @@ const ShopDashboard: React.FC = () => {
                                         <div className="flex items-center gap-2 min-w-0">
                                             <GripVertical size={18} className="text-slate-300 shrink-0" />
                                             <span className="font-bold text-slate-800 truncate">{cat.name}</span>
+                                            {cat.is_password_protected && <Lock size={14} className="shrink-0 text-amber-600" aria-label="Passwortgeschützt" />}
                                         </div>
                                         <div className="flex items-center space-x-2">
                                             <span className="text-xs text-slate-400 font-mono bg-white px-2 py-1 rounded border border-slate-200">/{cat.slug}</span>
                                             <button 
                                                 onClick={() => {
                                                     setEditingCategoryId(cat.id);
-                                                    setNewCategory({ name: cat.name, slug: cat.slug, parent_id: cat.parent_id || '', image_url: cat.image_url || '' });
+                                                    setNewCategory({ name: cat.name, slug: cat.slug, parent_id: cat.parent_id || '', image_url: cat.image_url || '', password: '', remove_password: false });
                                                     categoryFormRef.current?.scrollIntoView({ behavior: 'smooth' });
                                                 }} 
                                                 disabled={isShopOperator && !canEditCategories}
@@ -2631,13 +2657,14 @@ const ShopDashboard: React.FC = () => {
                                                         <img src={sub.image_url} alt="" className="w-8 h-8 rounded object-cover border border-slate-100" loading="lazy" decoding="async" />
                                                     ) : <div className="w-8 h-8 bg-slate-50 rounded border border-slate-100" />}
                                                     <span className="font-medium text-slate-600 truncate">{sub.name}</span>
+                                                    {sub.is_password_protected && <Lock size={13} className="shrink-0 text-amber-600" aria-label="Passwortgeschützt" />}
                                                 </div>
                                                 <div className="flex items-center space-x-2">
                                                     <span className="text-xs text-slate-400 font-mono bg-slate-50 px-2 py-0.5 rounded">/{sub.slug}</span>
                                                     <button 
                                                         onClick={() => {
                                                             setEditingCategoryId(sub.id);
-                                                            setNewCategory({ name: sub.name, slug: sub.slug, parent_id: sub.parent_id || '', image_url: sub.image_url || '' });
+                                                            setNewCategory({ name: sub.name, slug: sub.slug, parent_id: sub.parent_id || '', image_url: sub.image_url || '', password: '', remove_password: false });
                                                             categoryFormRef.current?.scrollIntoView({ behavior: 'smooth' });
                                                         }} 
                                                         disabled={isShopOperator && !canEditCategories}

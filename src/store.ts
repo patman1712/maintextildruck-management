@@ -232,6 +232,8 @@ export interface ShopCategory {
   image_url?: string;
   sort_order: number;
   parent_id?: string | null;
+  is_password_protected?: boolean;
+  access_granted?: boolean;
   children?: ShopCategory[]; // For UI tree structure
 }
 

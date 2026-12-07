@@ -288,8 +288,28 @@ db.exec(`
     sort_order INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     parent_id TEXT, -- For nested categories
+    password_hash TEXT,
     FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE,
     FOREIGN KEY(parent_id) REFERENCES shop_categories(id) ON DELETE SET NULL
+  )
+`);
+
+try {
+  const shopCategoryCols = db.prepare("PRAGMA table_info(shop_categories)").all() as any[];
+  if (!shopCategoryCols.some(col => col.name === 'password_hash')) {
+    db.exec('ALTER TABLE shop_categories ADD COLUMN password_hash TEXT');
+  }
+} catch (error) {
+  console.error('Migration error (shop_categories password_hash):', error);
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS shop_category_access_tokens (
+    token_hash TEXT PRIMARY KEY,
+    category_id TEXT NOT NULL,
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(category_id) REFERENCES shop_categories(id) ON DELETE CASCADE
   )
 `);
 

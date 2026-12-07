@@ -4,6 +4,13 @@ import db from '../db.js';
 import crypto from 'crypto';
 import { sendShopContactMessage, DEFAULT_SHOP_CONTACT_RECIPIENT } from '../services/email.js';
 import { validateVoucherForShop } from '../services/vouchers.js';
+import {
+  categoryAccessFromRequest,
+  filterProductsByCategoryAccess,
+  hasCategoryAccess,
+  issueCategoryAccessToken,
+  verifyCategoryPassword
+} from '../services/shopCategoryAccess.js';
 
 const router = Router();
 
@@ -131,8 +138,47 @@ router.get('/:id/categories', (req, res) => {
         shopId = shop.id;
     }
 
-    const categories = db.prepare('SELECT * FROM shop_categories WHERE shop_id = ? ORDER BY sort_order ASC').all(shopId);
-    res.json({ success: true, data: categories });
+    const access = categoryAccessFromRequest(req);
+    const categories = db.prepare('SELECT * FROM shop_categories WHERE shop_id = ? ORDER BY sort_order ASC').all(shopId) as any[];
+    res.json({
+      success: true,
+      data: categories.map(category => {
+        const { password_hash, ...safeCategory } = category;
+        return {
+          ...safeCategory,
+          is_password_protected: Boolean(password_hash),
+          access_granted: !password_hash || hasCategoryAccess(category.id, access)
+        };
+      })
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post('/:id/categories/:slug/unlock', (req, res) => {
+  try {
+    const { id, slug } = req.params;
+    let shopId = id;
+    if (!id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-/i)) {
+      const shop = db.prepare('SELECT id FROM shops WHERE domain_slug = ? OR custom_domain = ?').get(id, id) as { id: string } | undefined;
+      if (!shop) return res.status(404).json({ success: false, error: 'Shop nicht gefunden.' });
+      shopId = shop.id;
+    }
+
+    const category = db.prepare(
+      'SELECT id, password_hash FROM shop_categories WHERE shop_id = ? AND slug = ?'
+    ).get(shopId, slug) as { id: string; password_hash: string | null } | undefined;
+    if (!category) return res.status(404).json({ success: false, error: 'Kategorie nicht gefunden.' });
+    if (!category.password_hash) return res.json({ success: true, token: null });
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!verifyCategoryPassword(password, category.password_hash)) {
+      return res.status(401).json({ success: false, error: 'Das Passwort ist nicht korrekt.' });
+    }
+
+    const token = issueCategoryAccessToken(category.id);
+    res.json({ success: true, token, expiresIn: 12 * 60 * 60 });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -311,7 +357,8 @@ router.get('/:id/products', (req, res) => {
         });
     }
 
-    res.json({ success: true, data: products });
+    const access = categoryAccessFromRequest(req);
+    res.json({ success: true, data: filterProductsByCategoryAccess(shopId, products, access) });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -394,7 +441,8 @@ router.get('/:id/search', (req, res) => {
         });
     }
 
-    res.json({ success: true, data: products });
+    const access = categoryAccessFromRequest(req);
+    res.json({ success: true, data: filterProductsByCategoryAccess(shopId, products, access) });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

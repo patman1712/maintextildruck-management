@@ -10,6 +10,7 @@ import { generateCancellationInvoice } from '../services/cancellation_invoice.js
 import { sendOrderConfirmation, sendShopOrderNotification, sendPickupConfirmation, sendVorkassePaymentReminder, sendOrderProductionStarted } from '../services/email.js';
 import { validateVoucherForShop } from '../services/vouchers.js';
 import { withResolvedItemImages } from '../services/orderImages.js';
+import { canAccessAssignmentCategories, categoryAccessFromRequest } from '../services/shopCategoryAccess.js';
 
 const router = Router();
 
@@ -907,13 +908,28 @@ router.post('/:shopId/orders', async (req, res) => {
       shippingCosts,
       shipping_method,
       voucherCode,
-      agbAccepted
+      agbAccepted,
+      categoryAccess
     } = req.body;
 
     console.log(`[Order] Data: Customer=${customerId}, Items=${items?.length}, Total=${totalAmount}`);
 
     if ((shop.guest_checkout_enabled === 0 || shop.guest_checkout_enabled === false) && !customerId) {
         return res.status(403).json({ success: false, error: 'Gastbestellungen sind in diesem Shop deaktiviert. Bitte einloggen oder registrieren.' });
+    }
+
+    const categoryAccessMap = categoryAccessFromRequest(req, categoryAccess);
+    for (const item of Array.isArray(items) ? items : []) {
+        if (!item?.productId) continue;
+        const assignment = item.assignmentId
+            ? db.prepare('SELECT id FROM shop_product_assignments WHERE shop_id = ? AND id = ? AND product_id = ?').get(shopId, item.assignmentId, item.productId) as { id: string } | undefined
+            : db.prepare('SELECT id FROM shop_product_assignments WHERE shop_id = ? AND product_id = ?').get(shopId, item.productId) as { id: string } | undefined;
+        if (assignment && !canAccessAssignmentCategories(shopId, assignment.id, categoryAccessMap)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Zum Bestellen eines oder mehrerer Artikel fehlt das Kategoriepasswort.'
+            });
+        }
     }
 
     // Validate address: ALWAYS required (billing address!

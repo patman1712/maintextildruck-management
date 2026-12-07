@@ -11,6 +11,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { DhlClient } from '../services/dhl.js';
 import { sendShipmentNotification, sendPickupReady, sendShopTestEmail } from '../services/email.js';
 import { generateInvoice } from '../services/invoice.js';
+import { hashCategoryPassword } from '../services/shopCategoryAccess.js';
 import {
   STANDARD_TEMPLATE_ENTRY,
   STANDARD_TEMPLATE_CSS,
@@ -496,11 +497,17 @@ const escapeXml = (unsafe: string) => {
 
 // --- Shop Categories ---
 
+const safeCategory = (category: any) => {
+  if (!category) return category;
+  const { password_hash, ...publicFields } = category;
+  return { ...publicFields, is_password_protected: Boolean(password_hash) };
+};
+
 router.get('/:shopId/categories', (req, res) => {
   try {
     const { shopId } = req.params;
     const categories = db.prepare('SELECT * FROM shop_categories WHERE shop_id = ? ORDER BY sort_order ASC').all(shopId);
-    res.json({ success: true, data: categories });
+    res.json({ success: true, data: categories.map(safeCategory) });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -509,34 +516,23 @@ router.get('/:shopId/categories', (req, res) => {
 router.post('/:shopId/categories', (req, res) => {
   try {
     const { shopId } = req.params;
-    const { name, slug, description, image_url, sort_order, parent_id } = req.body;
+    const { name, slug, description, image_url, sort_order, parent_id, password } = req.body;
+    const normalizedPassword = typeof password === 'string' ? password.trim() : '';
+    if (normalizedPassword && normalizedPassword.length < 4) {
+      return res.status(400).json({ success: false, error: 'Das Kategoriepasswort muss mindestens 4 Zeichen lang sein.' });
+    }
     const id = crypto.randomUUID();
 
     db.prepare(`
-      INSERT INTO shop_categories (id, shop_id, name, slug, description, image_url, sort_order, parent_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, shopId, name, slug, description, image_url, sort_order || 0, parent_id || null);
+      INSERT INTO shop_categories (id, shop_id, name, slug, description, image_url, sort_order, parent_id, password_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, shopId, name, slug, description, image_url, sort_order || 0,
+      parent_id || null, normalizedPassword ? hashCategoryPassword(normalizedPassword) : null
+    );
 
     const category = db.prepare('SELECT * FROM shop_categories WHERE id = ?').get(id);
-    res.json({ success: true, data: category });
-  } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-router.put('/:shopId/categories/:id', (req, res) => {
-  try {
-    const { id } = req.params;
-    const { name, slug, description, image_url, sort_order, parent_id } = req.body;
-
-    db.prepare(`
-      UPDATE shop_categories 
-      SET name = ?, slug = ?, description = ?, image_url = ?, sort_order = ?, parent_id = ?
-      WHERE id = ?
-    `).run(name, slug, description, image_url, sort_order, parent_id || null, id);
-
-    const category = db.prepare('SELECT * FROM shop_categories WHERE id = ?').get(id);
-    res.json({ success: true, data: category });
+    res.json({ success: true, data: safeCategory(category) });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -569,7 +565,42 @@ router.put('/:shopId/categories/reorder', (req, res) => {
     run();
 
     const categories = db.prepare('SELECT * FROM shop_categories WHERE shop_id = ? ORDER BY sort_order ASC').all(shopId);
-    res.json({ success: true, data: categories });
+    res.json({ success: true, data: categories.map(safeCategory) });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.put('/:shopId/categories/:id', (req, res) => {
+  try {
+    const { shopId, id } = req.params;
+    const { name, slug, description, image_url, sort_order, parent_id, password, remove_password } = req.body;
+    const normalizedPassword = typeof password === 'string' ? password.trim() : '';
+    if (normalizedPassword && normalizedPassword.length < 4) {
+      return res.status(400).json({ success: false, error: 'Das Kategoriepasswort muss mindestens 4 Zeichen lang sein.' });
+    }
+
+    db.prepare(`
+      UPDATE shop_categories
+      SET name = ?, slug = ?, description = ?, image_url = ?, sort_order = ?, parent_id = ?,
+          password_hash = CASE
+            WHEN ? <> '' THEN ?
+            WHEN ? = 1 THEN NULL
+            ELSE password_hash
+          END
+      WHERE id = ? AND shop_id = ?
+    `).run(
+      name, slug, description, image_url, sort_order, parent_id || null,
+      normalizedPassword, normalizedPassword ? hashCategoryPassword(normalizedPassword) : null,
+      remove_password ? 1 : 0, id, shopId
+    );
+    if (normalizedPassword || remove_password) {
+      db.prepare('DELETE FROM shop_category_access_tokens WHERE category_id = ?').run(id);
+    }
+
+    const category = db.prepare('SELECT * FROM shop_categories WHERE id = ? AND shop_id = ?').get(id, shopId);
+    if (!category) return res.status(404).json({ success: false, error: 'Kategorie nicht gefunden.' });
+    res.json({ success: true, data: safeCategory(category) });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -577,8 +608,8 @@ router.put('/:shopId/categories/reorder', (req, res) => {
 
 router.delete('/:shopId/categories/:id', (req, res) => {
   try {
-    const { id } = req.params;
-    db.prepare('DELETE FROM shop_categories WHERE id = ?').run(id);
+    const { shopId, id } = req.params;
+    db.prepare('DELETE FROM shop_categories WHERE id = ? AND shop_id = ?').run(id, shopId);
     res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });

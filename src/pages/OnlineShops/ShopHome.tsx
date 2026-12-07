@@ -6,6 +6,7 @@ import { Shop, ShopCategory, Product, HeroImage } from '../../store';
 import { ProductTile } from './components/ProductTile';
 import { toAbsoluteMediaUrl } from './mediaUrl';
 import { ShopTemplate } from './template/templateEngine';
+import { categoryAccessHeaders } from './categoryAccess';
 
 interface ShopContext {
   shop: Shop;
@@ -44,7 +45,7 @@ const ShopHome: React.FC = () => {
       try {
         const res = await fetch(`/api/shops/${shop.id}/products?featured_only=true&limit=12`, {
             cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id) }
         });
         const data = await res.json();
         if (data.success) {
