@@ -665,7 +665,7 @@ export const buildMailData = ({ order, items, mailType, vars, hasInvoice }: Mail
         : '';
 
     const orderUrl = buildOrderDetailUrl(order);
-    const accent = String(vars?.secondary_color || vars?.primary_color || '#111111');
+    const accent = String(vars?.primary_color || vars?.secondary_color || '#111111');
     const orderButtonLabel = labels.order_button || 'Meine Bestellung ansehen';
     const trackingButtonLabel = labels.tracking_button || 'Sendung verfolgen';
 
