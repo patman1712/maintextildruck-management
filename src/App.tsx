@@ -35,6 +35,7 @@ import ShopRegister from "@/pages/OnlineShops/ShopRegister";
 import ShopProfile from "@/pages/OnlineShops/ShopProfile";
 import ShopCartPage from "@/pages/OnlineShops/ShopCartPage";
 import ShopCheckoutPage from "@/pages/OnlineShops/ShopCheckoutPage";
+import ShopOrderSuccessPage from "@/pages/OnlineShops/ShopOrderSuccessPage";
 import ShopOrdersPage from "@/pages/OnlineShops/ShopOrdersPage";
 import ShopOrderDetailPage from "@/pages/OnlineShops/ShopOrderDetailPage";
 import ShopContentPage from "@/pages/OnlineShops/ShopContentPage";
@@ -148,6 +149,7 @@ export default function App() {
                   <Route path="profile" element={<ShopProfile />} />
                   <Route path="cart" element={<ShopCartPage />} />
                   <Route path="checkout" element={<ShopCheckoutPage />} />
+                  <Route path="order-success/:token" element={<ShopOrderSuccessPage />} />
                   <Route path="orders" element={<ShopOrdersPage />} />
                   <Route path="orders/:orderId" element={<ShopOrderDetailPage />} />
                   <Route path="page/:pageSlug" element={<ShopContentPage />} />
@@ -186,6 +188,7 @@ export default function App() {
           <Route path="profile" element={<ShopProfile />} />
           <Route path="cart" element={<ShopCartPage />} />
           <Route path="checkout" element={<ShopCheckoutPage />} />
+          <Route path="order-success/:token" element={<ShopOrderSuccessPage />} />
           <Route path="orders" element={<ShopOrdersPage />} />
           <Route path="orders/:orderId" element={<ShopOrderDetailPage />} />
           <Route path="page/:pageSlug" element={<ShopContentPage />} />

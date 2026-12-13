@@ -28,11 +28,34 @@ const mapFeaturedProducts = (raw: unknown, shopBaseUrl: string): any[] => {
       price_raw: priceRaw,
       url: p?.id ? `${shopBaseUrl}/product/${p.id}` : '',
       available: p?.available !== false,
+      sold_out: p?.available === false,
+      stock_total: p?.stock_total ?? 0,
+      stock_sold: p?.stock_sold ?? 0,
+      stock_reserved: p?.stock_reserved ?? 0,
+      stock_available: p?.stock_available ?? 0,
       description: p?.description || '',
       original_price: p?.original_price ? formatPriceEuro(p.original_price) : '',
       has_discount: !!p?.has_discount,
     };
   });
+};
+
+/**
+ * Prüft, ob das Custom Design die optionale Funktion "block_sold_out_product_details"
+ * ausdrücklich aktiviert hat. Voraussetzung: Das Custom Design ist aktiv UND die
+ * Feature-Konfiguration (manifest.json) ist aktiviert. Standard-Shopdesigns und
+ * Designs ohne das Feature bleiben unverändert.
+ */
+const isBlockSoldOutProductDetailsEnabled = (shop: any): boolean => {
+  if (!shop) return false;
+  const templateActive = shop.custom_template_enabled === 1 || shop.custom_template_enabled === true;
+  if (!templateActive) return false;
+  try {
+    const parsed = JSON.parse(shop.custom_template_features || '{}');
+    return parsed?.features?.block_sold_out_product_details?.enabled === true;
+  } catch {
+    return false;
+  }
 };
 
 const ShopLayout: React.FC = () => {
@@ -175,6 +198,38 @@ const ShopLayout: React.FC = () => {
     }
   }, [identifier, logout, setActiveShop]);
 
+  // Kategorien (inkl. Mega-Menü-Produkte) regelmäßig neu laden, damit
+  // Bestandsänderungen (ausverkauft / wieder verfügbar) sofort sichtbar sind.
+  useEffect(() => {
+    const shopIdForCategories = shop?.id;
+    if (!shopIdForCategories) return;
+
+    const refetchCategories = async () => {
+      try {
+        const catRes = await fetch(`/api/shops/${shopIdForCategories}/categories`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shopIdForCategories) }
+        });
+        const catData = await catRes.json();
+        if (catData.success) {
+          setCategories(Array.isArray(catData.data) ? catData.data : []);
+        }
+      } catch {
+        // Netzwerkfehler ignorieren – bestehende Kategorien bleiben erhalten.
+      }
+    };
+
+    const onFocus = () => refetchCategories();
+    window.addEventListener('focus', onFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refetchCategories();
+    }, 60000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
+  }, [shop?.id]);
+
   useEffect(() => {
     // 🚚 Versandkostenfrei ab X € (bezogen auf den Warenwert nach Gutscheinabzug)
     const freeThreshold = shippingConfig?.free_shipping_threshold;
@@ -230,6 +285,10 @@ const ShopLayout: React.FC = () => {
 
   const customLayoutActive = !!(shop as any)?.custom_template_enabled && !!parsedTemplate?.blocks?.['layout'];
 
+  // Optionales Custom-Design-Feature: ausverkaufte Produkte nicht mehr über die
+  // Produktdetailseite erreichbar (siehe ShopProductPage / ProductTile).
+  const blockSoldOutProductDetails = useMemo(() => isBlockSoldOutProductDetailsEnabled(shop), [shop]);
+
   const navCategories = useMemo(
     () => categories
       .filter(c => !c.parent_id)
@@ -256,13 +315,14 @@ const ShopLayout: React.FC = () => {
     shippingCost,
     template: parsedTemplate,
     customTemplateActive: !!(shop as any)?.custom_template_enabled,
+    blockSoldOutProductDetails,
     templateContext: {
       ...buildBaseContext(shop, shopBaseUrl),
       categories: navCategories,
       cart_count: cartCount,
       is_logged_in: !!currentCustomer,
     },
-  }), [shop, categories, shopBaseUrl, parsedTemplate, navCategories, cartCount, shippingConfig, shippingCost, currentCustomer]);
+  }), [shop, categories, shopBaseUrl, parsedTemplate, navCategories, cartCount, shippingConfig, shippingCost, currentCustomer, blockSoldOutProductDetails]);
 
   // Aktionen aus dem Custom-Template (Buttons/Links mit data-shop-action)
   useEffect(() => {

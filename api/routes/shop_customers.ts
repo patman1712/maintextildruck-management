@@ -10,9 +10,68 @@ import { generateCancellationInvoice } from '../services/cancellation_invoice.js
 import { sendOrderConfirmation, sendShopOrderNotification, sendPickupConfirmation, sendVorkassePaymentReminder, sendOrderProductionStarted } from '../services/email.js';
 import { validateVoucherForShop } from '../services/vouchers.js';
 import { withResolvedItemImages } from '../services/orderImages.js';
+import { buildOrderSuccessPayload } from '../services/orderSuccess.js';
 import { canAccessAssignmentCategories, categoryAccessFromRequest } from '../services/shopCategoryAccess.js';
+import { checkAssignmentAvailability, getAssignmentStock, decorateWithStock, clampQty } from '../services/stock.js';
 
 const router = Router();
+
+// Bankverbindung für Vorkasse (Priorität: Shop > Global) – analog zum Vorkasse-Mailing.
+const resolveBankDetails = (shopId: string | null): { bank_name: string; bank_iban: string; bank_bic: string } => {
+    const globalContent = db.prepare("SELECT bank_name, bank_iban, bank_bic FROM global_shop_content WHERE id = 'main'").get() as any;
+    const bank = {
+        bank_name: globalContent?.bank_name || '',
+        bank_iban: globalContent?.bank_iban || '',
+        bank_bic: globalContent?.bank_bic || '',
+    };
+    if (shopId) {
+        try {
+            const shopBank = db.prepare('SELECT bank_name, bank_iban, bank_bic FROM shop_shipping_config WHERE shop_id = ?').get(shopId) as any;
+            if (shopBank?.bank_name) bank.bank_name = shopBank.bank_name;
+            if (shopBank?.bank_iban) bank.bank_iban = shopBank.bank_iban;
+            if (shopBank?.bank_bic) bank.bank_bic = shopBank.bank_bic;
+        } catch {
+            // Spalten existieren evtl. nicht (altes Schema) -> globale Bankdaten bleiben erhalten.
+        }
+    }
+    return bank;
+};
+
+// Erzeugt einen kryptografisch zufälligen, nicht erratbaren Zugriffsschlüssel
+// für die Bestellabschlussseite (URL-sicher, ausreichend lang).
+const createSuccessToken = (): string => crypto.randomBytes(32).toString('base64url');
+
+// Öffentliche Bestellabschlussseite: Der Zugriff erfolgt ausschließlich über das
+// zufällige, nicht erratbare Zugriffstoken der jeweiligen Bestellung. Dadurch ist
+// eine Bestellung weder über fremde IDs noch über andere Mandanten erreichbar.
+router.get('/order-success/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (token.length < 20) {
+      return res.status(404).json({ success: false, error: 'Bestellung nicht gefunden.' });
+    }
+
+    const order = db.prepare('SELECT * FROM orders WHERE success_token = ?').get(token) as any;
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Bestellung nicht gefunden.' });
+    }
+
+    const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id) as any[];
+    const resolvedItems = withResolvedItemImages(items, order.shop_id);
+    const payload = buildOrderSuccessPayload(order, resolvedItems, {
+      bank: resolveBankDetails(order.shop_id || null),
+      // Nur wenn die Bestellbestätigung nachweislich versendet wurde.
+      emailSent: !!order.confirmation_email_sent_at,
+    });
+
+    // Personenbezogene Bestelldaten dürfen nicht zwischengespeichert werden.
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: payload });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 
 // Helper to clean names (remove trailing '0' bug)
 const cleanName = (name: string | null | undefined) => {
@@ -883,6 +942,67 @@ router.post('/:shopId/admin/orders/:orderId/send-payment-reminder', async (req, 
   }
 });
 
+// Validiert den Warenkorb serverseitig gegen den aktuell verfügbaren Bestand.
+// Wird von jedem Client (Frontend, mehrere Tabs, direkte API-Aufrufe) genutzt, damit
+// niemals mehr Artikel als tatsächlich verfügbar in den Warenkorb gelangen.
+router.post('/:shopId/cart/validate', (req, res) => {
+  try {
+    const shopId = resolveShopId(req.params.shopId);
+    if (!shopId) return res.status(404).json({ success: false, error: 'Shop nicht gefunden.' });
+
+    res.set('Cache-Control', 'no-store');
+    res.set('Pragma', 'no-cache');
+
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+
+    // Angefragte Menge je Assignment aggregieren (gleicher Artikel in mehreren Zeilen),
+    // damit auch wiederholtes Hinzufügen korrekt begrenzt wird.
+    const requestedByAssignment = new Map<string, { qty: number; name: string }>();
+    const unresolved: any[] = [];
+
+    for (const item of items) {
+      const assignment = item?.assignmentId
+        ? db.prepare('SELECT id FROM shop_product_assignments WHERE shop_id = ? AND id = ?').get(shopId, item.assignmentId) as any
+        : (item?.productId
+            ? db.prepare('SELECT id FROM shop_product_assignments WHERE shop_id = ? AND product_id = ?').get(shopId, item.productId) as any
+            : undefined);
+      if (!assignment) {
+        unresolved.push({
+          productId: item?.productId ?? null,
+          assignmentId: item?.assignmentId ?? null,
+          requested: clampQty(item?.quantity),
+          available: null,
+          ok: true,
+        });
+        continue;
+      }
+      const prev = requestedByAssignment.get(assignment.id) || { qty: 0, name: String(item?.name || '') };
+      prev.qty += clampQty(item?.quantity);
+      requestedByAssignment.set(assignment.id, prev);
+    }
+
+    let ok = true;
+    const results: any[] = [];
+    for (const [assignmentId, info] of requestedByAssignment) {
+      const stock = getAssignmentStock(shopId, assignmentId);
+      const sufficient = !stock.stock_enabled || stock.stock_available >= info.qty;
+      if (!sufficient) ok = false;
+      results.push({
+        assignmentId,
+        name: info.name,
+        requested: info.qty,
+        ...stock,
+        ok: sufficient,
+      });
+    }
+    results.push(...unresolved);
+
+    res.json({ success: true, ok, data: results });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // Place a new order from a shop
 router.post('/:shopId/orders', async (req, res) => {
   try {
@@ -992,6 +1112,8 @@ router.post('/:shopId/orders', async (req, res) => {
     }
 
     const orderId = crypto.randomUUID();
+    // Zugriffsschlüssel für die Bestellabschlussseite (auch für Gastbestellungen).
+    const successToken = createSuccessToken();
     
     // Generate Order Number
     let orderNumber = `${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -1045,8 +1167,8 @@ router.post('/:shopId/orders', async (req, res) => {
           payment_status, transaction_id,
           status, deadline, shipping_method, pickup_status,
           voucher_code, discount_amount,
-          agb_accepted_at, agb_version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          agb_accepted_at, agb_version, success_token
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         orderId,
         `Shop Bestellung ${orderNumber}`,
@@ -1071,14 +1193,16 @@ router.post('/:shopId/orders', async (req, res) => {
         appliedVoucherCode,
         discountAmount,
         agbAcceptedAt,
-        agbVersion
+        agbVersion,
+        successToken
       );
 
       // 2. Create Order Items
       const insertItem = db.prepare(`
         INSERT INTO order_items (
-          id, order_id, supplier_id, item_name, quantity, price, color, size, notes, item_number, image
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, order_id, supplier_id, item_name, quantity, price, color, size, notes, item_number, image,
+          shop_product_assignment_id, product_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       const insertDonation = db.prepare(`
@@ -1116,20 +1240,24 @@ router.post('/:shopId/orders', async (req, res) => {
             }
         }
 
+        let linkedAssignmentId: string | null = null;
+        let linkedProductId: string | null = null;
+
         if (item.productId) {
             const qty = Math.max(1, Number(item.quantity) || 1);
             const assignmentRow = item.assignmentId
-                ? db.prepare('SELECT id, stock_enabled, stock_quantity FROM shop_product_assignments WHERE shop_id = ? AND id = ?').get(shopId, item.assignmentId) as any
-                : db.prepare('SELECT id, stock_enabled, stock_quantity FROM shop_product_assignments WHERE shop_id = ? AND product_id = ?').get(shopId, item.productId) as any;
+                ? db.prepare('SELECT id, product_id FROM shop_product_assignments WHERE shop_id = ? AND id = ?').get(shopId, item.assignmentId) as any
+                : db.prepare('SELECT id, product_id FROM shop_product_assignments WHERE shop_id = ? AND product_id = ?').get(shopId, item.productId) as any;
 
-            if (assignmentRow && (assignmentRow.stock_enabled === 1 || assignmentRow.stock_enabled === true)) {
-                const result = db.prepare(`
-                    UPDATE shop_product_assignments
-                    SET stock_quantity = stock_quantity - ?
-                    WHERE shop_id = ? AND id = ? AND stock_enabled = 1 AND stock_quantity >= ?
-                `).run(qty, shopId, assignmentRow.id, qty);
+            if (assignmentRow) {
+                linkedAssignmentId = assignmentRow.id;
+                linkedProductId = assignmentRow.product_id || item.productId;
 
-                if (!result.changes) {
+                // Zentrale, atomare Bestandsprüfung innerhalb der Transaktion: Bereits in
+                // dieser Bestellung erfasste Positionen sind hier schon verrechnet, sodass eine
+                // Mehrfachbestellung desselben Artikels korrekt begrenzt wird (kein Überverkauf).
+                const qtyCheck = checkAssignmentAvailability(shopId, assignmentRow.id, qty);
+                if (!qtyCheck.ok) {
                     throw new Error(`OUT_OF_STOCK:${item.name || 'Artikel'}`);
                 }
             }
@@ -1147,7 +1275,9 @@ router.post('/:shopId/orders', async (req, res) => {
           item.size || null,
           item.personalization || null,
           item.productNumber || null,
-          item.image || null
+          item.image || null,
+          linkedAssignmentId,
+          linkedProductId
         );
 
         const donationsEnabled = shop.donations_enabled === 1 || shop.donations_enabled === true;
@@ -1507,7 +1637,12 @@ router.post('/:shopId/orders', async (req, res) => {
         const invoicePath = await generateInvoice(orderId);
         if (invoicePath) {
             console.log(`[Order] Invoice generated: ${invoicePath}`);
-            await sendOrderConfirmation(orderId, invoicePath);
+            const confirmationSent = await sendOrderConfirmation(orderId, invoicePath);
+            // Tatsächlichen Versandzeitpunkt festhalten, damit die Bestellabschlussseite
+            // den E-Mail-Versand nur bei Erfolg bestätigt (kein Doppelversand beim Neuladen).
+            if (confirmationSent) {
+                db.prepare('UPDATE orders SET confirmation_email_sent_at = ? WHERE id = ?').run(new Date().toISOString(), orderId);
+            }
             try {
                 const global = db.prepare("SELECT order_notification_email FROM global_shop_content WHERE id = 'main'").get() as any;
                 // Betreiberbenachrichtigung: shopspezifische Adresse + globale Bestelladresse (dedupliziert).
@@ -1545,9 +1680,15 @@ router.post('/:shopId/orders', async (req, res) => {
         console.error('[Order] Error in post-processing:', e);
     }
 
-    res.json({ success: true, data: { id: orderId, orderNumber } });
+    res.json({ success: true, data: { id: orderId, orderNumber, successToken } });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const msg = String(error?.message || '');
+    // Atomare Bestandsprüfung beim Bestellabschluss: Überverkauf verhindern (HTTP 409).
+    if (msg.startsWith('OUT_OF_STOCK:')) {
+        const name = msg.replace('OUT_OF_STOCK:', '').trim();
+        return res.status(409).json({ success: false, error: `Aktuell ausverkauft: ${name || 'Artikel'}` });
+    }
+    res.status(500).json({ success: false, error: msg });
   }
 });
 

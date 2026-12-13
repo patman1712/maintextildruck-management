@@ -1,9 +1,9 @@
 
 import React, { useEffect, useState } from 'react';
-import { useOutletContext, useParams, Link } from 'react-router-dom';
+import { useOutletContext, useParams, Link, Navigate } from 'react-router-dom';
 import { ShoppingCart, Heart, ChevronRight, Info, Plus, Minus, Check, Shirt, User, Hash, Shield } from 'lucide-react';
 import { Shop, ShopCategory, Product } from '../../store';
-import { useShopStore, CartItem } from '../../shopStore';
+import { useShopStore, CartItem, validateCartWithServer } from '../../shopStore';
 import { toAbsoluteMediaUrl } from './mediaUrl';
 import { ShopTemplate } from './template/templateEngine';
 import { categoryAccessHeaders } from './categoryAccess';
@@ -17,12 +17,13 @@ interface ShopContext {
   shopKey: string;
   template?: any;
   customTemplateActive?: boolean;
+  blockSoldOutProductDetails?: boolean;
   templateContext?: Record<string, any>;
 }
 
 const ShopProductPage: React.FC = () => {
   const { productId } = useParams<{ shopId: string; productId: string }>();
-  const { shop, primaryColor, shopBaseUrl, template, customTemplateActive, templateContext } = useOutletContext<ShopContext>();
+  const { shop, primaryColor, shopBaseUrl, template, customTemplateActive, blockSoldOutProductDetails, templateContext } = useOutletContext<ShopContext>();
   const [product, setProduct] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeImage, setActiveImage] = useState<string | null>(null);
@@ -276,9 +277,12 @@ const ShopProductPage: React.FC = () => {
       return price;
   }, [product, variants, selectedVariantId, selectedSizeVariantId]);
 
-  const stockEnabled = (product as any)?.stock_enabled === 1 || (product as any)?.stock_enabled === true;
-  const stockQuantity = stockEnabled ? Math.max(0, Number((product as any)?.stock_quantity) || 0) : 0;
-  const isSoldOut = stockEnabled && stockQuantity <= 0;
+  // Zentrale Verfügbarkeit: `available` (echter Boolean) und `stock_available`
+  // werden serverseitig aus dem tatsächlich verfügbaren Bestand berechnet.
+  const stockManaged = (product as any)?.stock_enabled === true || (product as any)?.stock_enabled === 1;
+  const stockAvailable = Math.max(0, Number((product as any)?.stock_available) || 0);
+  const isSoldOut = (product as any)?.available === false;
+  const maxQuantity = stockManaged ? Math.max(1, stockAvailable) : Infinity;
 
   const variablePriceAdjustment = React.useMemo(() => {
       let adjustment = 0;
@@ -583,6 +587,15 @@ const ShopProductPage: React.FC = () => {
   if (loading) return <div className="container mx-auto p-8 text-center">Lade Produkt...</div>;
   if (!product) return <div className="container mx-auto p-8 text-center">Produkt nicht gefunden.</div>;
 
+  // Optionales Custom-Design-Feature "block_sold_out_product_details":
+  // Ausverkaufte Produkte sind nicht über die Produktdetailseite erreichbar –
+  // auch nicht über alte Direktlinks. Es wird zur zugehörigen Kategorie geleitet.
+  // Sobald der Bestand wieder > 0 ist, ist die Seite automatisch wieder erreichbar.
+  if (blockSoldOutProductDetails && isSoldOut) {
+    const targetSlug = product.category_slug || (Array.isArray(product.category_slugs) ? product.category_slugs[0] : '');
+    return <Navigate to={targetSlug ? `${shopBaseUrl}/category/${targetSlug}` : (shopBaseUrl || '/')} replace />;
+  }
+
   const mainImage = activeImage || (displayedImages.length > 0 ? toAbsoluteMediaUrl(displayedImages[0].file_url) : null);
   // Re-declare hasVariants here if needed, or use the one derived from variants object
   const variantsExist = Object.keys(variants).length > 0;
@@ -624,7 +637,7 @@ const ShopProductPage: React.FC = () => {
 
   const isPersonalizationEnabled = product.personalization_enabled === 1 || product.personalization_enabled === true;
 
-  const handleAddToCart = () => {
+  const handleAddToCart = async () => {
     if (availableSizes.length > 0 && !selectedSize) return;
     if (colorVariant && !selectedColor) return;
 
@@ -671,6 +684,29 @@ const ShopProductPage: React.FC = () => {
         } else {
             cartItem.personalization = `Rückendruck: ${selectedBackPrint}`;
         }
+    }
+
+    // Serverseitige Bestandsprüfung gegen den Zentralbestand: niemals mehr Artikel
+    // als tatsächlich verfügbar in den Warenkorb legen (auch bei Mehrfachklick/Tabs).
+    // Die verbindliche, atomare Prüfung erfolgt zusätzlich beim Bestellabschluss.
+    const existing = useShopStore.getState().cart.find((i) => i.id === cartItemId);
+    const proposedQty = (existing?.quantity || 0) + cartItem.quantity;
+    const validation = await validateCartWithServer(shop.id, [
+      ...useShopStore.getState().cart.map((i) => ({
+        assignmentId: i.assignmentId,
+        productId: i.productId,
+        name: i.name,
+        quantity: i.id === cartItemId ? proposedQty : i.quantity,
+      })),
+      ...(existing ? [] : [{ assignmentId: cartItem.assignmentId, productId: cartItem.productId, name: cartItem.name, quantity: cartItem.quantity }]),
+    ]);
+
+    if (!validation.ok) {
+      const blocked = validation.blocked[0];
+      const name = blocked?.name || product.name;
+      const avail = blocked?.stock_available ?? 0;
+      alert(`„${name}" ist nur noch ${avail}× verfügbar. Bitte reduzieren Sie die Menge.`);
+      return;
     }
 
     useShopStore.getState().addToCart(cartItem);
@@ -991,14 +1027,14 @@ const ShopProductPage: React.FC = () => {
                             value={quantity}
                             onChange={(e) => {
                                 const v = Math.max(1, parseInt(e.target.value) || 1);
-                                setQuantity(stockEnabled ? Math.min(stockQuantity || 1, v) : v);
+                                setQuantity(Math.min(maxQuantity, v));
                             }}
                             disabled={isSoldOut}
                         />
                         <button 
                             className="p-2 hover:bg-slate-100 text-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
-                            onClick={() => setQuantity(stockEnabled ? Math.min(stockQuantity || 1, quantity + 1) : (quantity + 1))}
-                            disabled={isSoldOut || (stockEnabled && quantity >= stockQuantity)}
+                            onClick={() => setQuantity(Math.min(maxQuantity, quantity + 1))}
+                            disabled={isSoldOut || quantity >= maxQuantity}
                         >
                             <Plus size={16} />
                         </button>
@@ -1093,6 +1129,13 @@ const ShopProductPage: React.FC = () => {
     product_description: product?.description || '',
     product_url: `${shopBaseUrl}/product/${productId}`,
     product_image: activeImage || product?.files?.[0]?.file_url || '',
+    // Zentrale Bestands-/Verfügbarkeitsvariablen (echte Booleans).
+    available: !isSoldOut,
+    sold_out: isSoldOut,
+    stock_total: Math.max(0, Number((product as any)?.stock_total) || 0),
+    stock_sold: Math.max(0, Number((product as any)?.stock_sold) || 0),
+    stock_reserved: Math.max(0, Number((product as any)?.stock_reserved) || 0),
+    stock_available: stockAvailable,
   };
 
   if (customTemplateActive && template?.blocks?.['product']) {

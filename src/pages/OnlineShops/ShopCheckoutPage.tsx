@@ -274,8 +274,14 @@ const ShopCheckoutPage: React.FC = () => {
       const data = await res.json();
       console.log('Order response:', data);
       if (data.success) {
+        const successToken = data?.data?.successToken;
+        // Nach erfolgreicher Bestellung IMMER auf die Bestellabschlussseite leiten.
+        // orderComplete verhindert einen kurzen "Warenkorb ist leer"-Blitz vor dem Routing.
         setOrderComplete(true);
         clearCart();
+        if (successToken) {
+          navigate(`${shopBaseUrl}/order-success/${successToken}`, { replace: true });
+        }
       } else {
         const errorMsg = data.error || 'Fehler beim Aufgeben der Bestellung.';
         setError(errorMsg);
@@ -317,7 +323,7 @@ const ShopCheckoutPage: React.FC = () => {
           </div>
           <h1 className="text-4xl font-black uppercase italic tracking-tighter mb-4">Bestellung erfolgreich!</h1>
           <p className="text-slate-500 mb-10 leading-relaxed font-medium">
-            Vielen Dank für deine Bestellung. Wir haben dir eine Bestätigungs-E-Mail gesendet. Deine Bestellung wird nun individuell für dich angefertigt.
+            Vielen Dank für deine Bestellung. Deine Bestellung wird nun individuell für dich angefertigt.
           </p>
           <Link 
             to={`${shopBaseUrl}`}

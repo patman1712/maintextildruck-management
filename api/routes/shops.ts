@@ -11,7 +11,8 @@ import {
   issueCategoryAccessToken,
   verifyCategoryPassword
 } from '../services/shopCategoryAccess.js';
-import { readCategoryFeaturedConfig, type CategoryFeaturedProductsConfig } from '../services/designFeatures.js';
+import { readCategoryFeaturedConfig, readBlockSoldOutProductDetailsConfig, type CategoryFeaturedProductsConfig } from '../services/designFeatures.js';
+import { decorateWithStock } from '../services/stock.js';
 
 const router = Router();
 
@@ -25,7 +26,8 @@ function attachFeaturedProducts(
   shopId: string,
   categories: any[],
   config: CategoryFeaturedProductsConfig,
-  protectedCategoryIds: Set<string>
+  protectedCategoryIds: Set<string>,
+  excludeSoldOut = false
 ): void {
   const products = db.prepare(`
     SELECT
@@ -43,6 +45,9 @@ function attachFeaturedProducts(
     JOIN customer_products cp ON spa.product_id = cp.id
     WHERE spa.shop_id = ? AND (spa.is_active = 1 OR spa.is_active IS NULL)
   `).all(shopId) as any[];
+
+  // Zentrale Bestandsberechnung (verfügbar = Gesamtbestand − Verkäufe − Reservierungen).
+  decorateWithStock(shopId, products);
 
   if (products.length === 0) {
     categories.forEach((c) => { c.featured_products = []; });
@@ -113,7 +118,12 @@ function attachFeaturedProducts(
       name: p.name || '',
       image: imageFor(p),
       price: Number(p.price) || 0,
-      available: !(Number(p.stock_enabled) === 1 && (Number(p.stock_quantity) || 0) <= 0),
+      available: p.available !== false,
+      sold_out: p.sold_out === true,
+      stock_total: p.stock_total,
+      stock_sold: p.stock_sold,
+      stock_reserved: p.stock_reserved,
+      stock_available: p.stock_available,
       description: p.description || '',
       _sort_order: Number(p.sort_order) || 0,
       _created_at: p.created_at || '',
@@ -148,7 +158,9 @@ function attachFeaturedProducts(
       return;
     }
     let list = Array.from(byCategory.get(category.id)?.values() ?? []);
-    if (config.available_only) list = list.filter((p) => p.available);
+    // Ausverkaufte Produkte ausblenden: über die Feature-Option `available_only`
+    // und/oder die Funktion `block_sold_out_product_details` (Mega-Menü).
+    if (config.available_only || excludeSoldOut) list = list.filter((p) => p.available);
     list.sort(compare);
     category.featured_products = list.slice(0, config.limit);
   });
@@ -268,6 +280,10 @@ router.get('/:id', (req, res) => {
 // Get public categories for a shop
 router.get('/:id/categories', (req, res) => {
   try {
+    // Kategorien inkl. (optionaler) Produktlisten dürfen nicht gecacht werden,
+    // damit Bestandsänderungen sofort sichtbar sind (Mega-Menü/Ausverkauft).
+    res.set('Cache-Control', 'no-store');
+    res.set('Pragma', 'no-cache');
     const { id } = req.params;
     let shopId = id;
     
@@ -296,12 +312,15 @@ router.get('/:id/categories', (req, res) => {
     if (shopFeatureRow && Number(shopFeatureRow.custom_template_enabled) === 1) {
       const featuredConfig = readCategoryFeaturedConfig(shopFeatureRow);
       if (featuredConfig) {
+        // Bei aktiviertem Feature "block_sold_out_product_details" dürfen ausverkaufte
+        // Produkte nicht in den dynamischen Kategorie-Mega-Menüs erscheinen.
+        const excludeSoldOut = !!readBlockSoldOutProductDetailsConfig(shopFeatureRow);
         const protectedCategoryIds = new Set(
           categories
             .filter(c => c.password_hash && !hasCategoryAccess(c.id, access))
             .map(c => c.id)
         );
-        attachFeaturedProducts(shopId, data, featuredConfig, protectedCategoryIds);
+        attachFeaturedProducts(shopId, data, featuredConfig, protectedCategoryIds, excludeSoldOut);
       }
     }
 
@@ -394,6 +413,10 @@ router.get('/:id/products', (req, res) => {
     const products = db.prepare(query).all(shopId) as any[];
 
     console.log(`Fetched ${products.length} active products for shop ${shopId}`);
+
+    // Zentrale Bestandsberechnung: verfügbar = Gesamtbestand − Verkäufe − Reservierungen.
+    // `available` ist ein echter Boolean und wird bei jeder Anfrage frisch berechnet.
+    decorateWithStock(shopId, products);
 
     // Fetch files for these products.
     // Logic: Use shop_product_images if available, otherwise fallback to customer_product_files.
@@ -522,6 +545,8 @@ router.get('/:id/products', (req, res) => {
 // Search public products for a shop
 router.get('/:id/search', (req, res) => {
   try {
+    res.set('Cache-Control', 'no-store');
+    res.set('Pragma', 'no-cache');
     const { id } = req.params;
     const query = req.query.q as string;
     let shopId = id;
@@ -568,6 +593,9 @@ router.get('/:id/search', (req, res) => {
 
     const searchTerm = `%${query}%`;
     const products = db.prepare(sql).all(shopId, searchTerm, searchTerm, searchTerm) as any[];
+
+    // Zentrale Bestandsberechnung (gleiche Logik wie alle anderen Shopbereiche).
+    decorateWithStock(shopId, products);
 
     // Fetch images for these products (simplified for search results)
     const productIds = products.map((p: any) => p.product_id);

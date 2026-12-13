@@ -63,6 +63,53 @@ const safeJsonParse = <T,>(value: string | null, fallback: T): T => {
   }
 };
 
+export interface CartValidationEntry {
+  assignmentId?: string;
+  name?: string;
+  requested?: number;
+  stock_total?: number;
+  stock_sold?: number;
+  stock_reserved?: number;
+  stock_available?: number;
+  available?: boolean;
+  sold_out?: boolean;
+  ok?: boolean;
+}
+
+/**
+ * Serverseitige Warenkorb-Prüfung gegen den Zentralbestand.
+ * Wird vor jedem Hinzufügen/Erhöhen aufgerufen, damit niemals mehr Artikel als
+ * tatsächlich verfügbar in den Warenkorb gelangen (auch bei mehreren Tabs oder
+ * direkten API-Aufrufen). Die verbindliche, atomare Prüfung erfolgt zusätzlich
+ * beim Bestellabschluss.
+ */
+export async function validateCartWithServer(
+  shopId: string,
+  items: Array<Pick<CartItem, 'assignmentId' | 'productId' | 'quantity' | 'name'>>
+): Promise<{ ok: boolean; blocked: CartValidationEntry[] }> {
+  try {
+    const res = await fetch(`/api/shop-customers/${shopId}/cart/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' },
+      body: JSON.stringify({
+        items: items.map((i) => ({
+          assignmentId: i.assignmentId,
+          productId: i.productId,
+          quantity: i.quantity,
+          name: i.name,
+        })),
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    const results: CartValidationEntry[] = Array.isArray(data?.data) ? data.data : [];
+    // Bei Serverfehlern nicht blockieren – die verbindliche Prüfung beim Bestellabschluss greift.
+    if (!data || data.success === false) return { ok: true, blocked: [] };
+    return { ok: data.ok !== false, blocked: results.filter((r) => r.ok === false) };
+  } catch {
+    return { ok: true, blocked: [] };
+  }
+}
+
 const cartKeyForShop = (shopId: string | null) => (shopId ? `shopCart:${shopId}` : 'shopCart');
 const customerKeyForShop = (shopId: string | null) => (shopId ? `shopCustomer:${shopId}` : 'shopCustomer');
 const voucherKeyForShop = (shopId: string | null) => (shopId ? `shopVoucher:${shopId}` : 'shopVoucher');

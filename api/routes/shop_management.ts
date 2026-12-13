@@ -13,6 +13,7 @@ import { sendShipmentNotification, sendPickupReady, sendShopTestEmail } from '..
 import { generateInvoice } from '../services/invoice.js';
 import { hashCategoryPassword } from '../services/shopCategoryAccess.js';
 import { normalizeDesignFeatures } from '../services/designFeatures.js';
+import { decorateWithStock } from '../services/stock.js';
 import {
   STANDARD_TEMPLATE_ENTRY,
   STANDARD_TEMPLATE_CSS,
@@ -657,6 +658,9 @@ router.get('/:shopId/products', (req, res) => {
       WHERE spa.shop_id = ?
       ORDER BY spa.sort_order ASC
     `).all(shopId) as any[];
+
+    // Zentrale Bestandsberechnung: Gesamtbestand − Verkäufe − Reservierungen = verfügbar.
+    decorateWithStock(shopId, products);
 
     // Fetch categories for all products efficiently
     const assignmentIds = products.map(p => p.id);

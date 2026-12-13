@@ -859,6 +859,21 @@ try {
       db.exec('ALTER TABLE orders ADD COLUMN transaction_id TEXT');
   }
 
+  // Zufälliges Zugriffstoken für die öffentliche Bestellabschlussseite (Gastbestellungen).
+  const hasSuccessToken = orderCols.some(col => col.name === 'success_token');
+  if (!hasSuccessToken) {
+      console.log('Migrating database: Adding success_token to orders table');
+      db.exec('ALTER TABLE orders ADD COLUMN success_token TEXT');
+  }
+
+  // Zeitpunkt der tatsächlich versendeten Bestellbestätigungs-Mail (für die
+  // Bestellabschlussseite: E-Mail-Versand nur bestätigen, wenn er erfolgt ist).
+  const hasConfirmationEmailSentAt = orderCols.some(col => col.name === 'confirmation_email_sent_at');
+  if (!hasConfirmationEmailSentAt) {
+      console.log('Migrating database: Adding confirmation_email_sent_at to orders table');
+      db.exec('ALTER TABLE orders ADD COLUMN confirmation_email_sent_at TEXT');
+  }
+
   const hasTrackingNumber = orderCols.some(col => col.name === 'tracking_number');
   if (!hasTrackingNumber) {
     console.log('Migrating database: Adding tracking_number, label_url and shipped_at to orders table');
@@ -1533,8 +1548,55 @@ try {
           db.exec('ALTER TABLE order_items ADD COLUMN cancelled_by TEXT');
           db.exec('ALTER TABLE order_items ADD COLUMN cancelled_at DATETIME');
       }
+
+      // Verknüpfung der Bestellposition mit dem Shop-Produkt/Assignment. Nötig, um
+      // bestandswirksame Verkäufe/Reservierungen zentral aus den Bestellungen ableiten
+      // zu können (statt den Restbestand fortlaufend zu dekrementieren).
+      const hasStockAssignmentLink = orderItemCols.some(col => col.name === 'shop_product_assignment_id');
+      if (!hasStockAssignmentLink) {
+          console.log('Migrating database: Adding shop_product_assignment_id/product_id to order_items table');
+          db.exec('ALTER TABLE order_items ADD COLUMN shop_product_assignment_id TEXT');
+          db.exec('ALTER TABLE order_items ADD COLUMN product_id TEXT');
+      }
   } catch (e) {
       console.error('Migration error (order_items tracking):', e);
+  }
+
+  try {
+      db.exec('CREATE INDEX IF NOT EXISTS idx_order_items_assignment ON order_items(shop_product_assignment_id)');
+  } catch (e) {
+      console.error('Migration error (order_items assignment index):', e);
+  }
+
+  // Einmalige Datenmigration: Bestehende Bestellpositionen aus der Zeit VOR der
+  // zentralen Bestandsberechnung mit ihrer Shop-Produktzuordnung verknüpfen, damit
+  // bereits erfolgte Verkäufe/Reservierungen korrekt gezählt werden.
+  // Es werden ausschließlich eindeutige Treffer gesetzt (keine Ratezuordnung) und
+  // nur Bestellpositionen echter Shop-Bestellungen betrachtet. Idempotent: sobald
+  // verknüpft, werden die Zeilen beim nächsten Start nicht mehr berücksichtigt.
+  try {
+      const linkedCount = backfillOrderItemStockLinks();
+      if (linkedCount > 0) {
+          console.log(`Migrating database: Linked ${linkedCount} existing order item(s) to shop products for central stock calculation`);
+      }
+  } catch (e) {
+      console.error('Migration error (order_items stock backfill):', e);
+  }
+
+  // Einmalige Umrechnung bestehender "Restbestände" in "Gesamtbestände". Muss NACH
+  // dem Backfill laufen, damit historische Bestellungen bereits zugeordnet sind.
+  try {
+      const { migrated, details } = migrateStockQuantityToTotals();
+      if (migrated > 0) {
+          console.log(`Migrating database: Converted ${migrated} legacy remaining stock(s) to total stock`);
+          for (const d of details) {
+              console.log(`  - assignment ${d.assignment_id}: ${d.from} + ${d.consumed} = ${d.to}`);
+          }
+      } else {
+          console.log('Migration: stock_quantity total-semantics already applied or nothing to migrate.');
+      }
+  } catch (e) {
+      console.error('Migration error (stock_quantity totals):', e);
   }
 
   try {
@@ -1875,6 +1937,135 @@ try {
   }
 } catch (error) {
   console.error('Migration error:', error);
+}
+
+/**
+ * Verknüpft bestehende Bestellpositionen (ohne `shop_product_assignment_id`) mit
+ * ihrer Shop-Produktzuordnung, damit bereits erfolgte Verkäufe zentral gezählt
+ * werden können. Nur eindeutige Treffer werden gesetzt (keine Ratezuordnung).
+ * Idempotent: bereits verknüpfte Zeilen werden übersprungen.
+ * @returns Anzahl neu verknüpfter Positionen
+ */
+export function backfillOrderItemStockLinks(): number {
+  const unlinked = db.prepare(`
+    SELECT oi.id AS item_id, oi.item_number, oi.item_name, o.shop_id AS shop_id
+    FROM order_items oi
+    JOIN orders o ON o.id = oi.order_id
+    WHERE oi.shop_product_assignment_id IS NULL
+      AND o.shop_id IS NOT NULL
+      AND (oi.item_number IS NOT NULL OR oi.item_name IS NOT NULL)
+  `).all() as any[];
+
+  if (unlinked.length === 0) return 0;
+
+  const findByNumber = db.prepare(`
+    SELECT spa.id AS assignment_id, spa.product_id AS product_id
+    FROM shop_product_assignments spa
+    JOIN customer_products cp ON cp.id = spa.product_id
+    WHERE spa.shop_id = ? AND cp.product_number = ?
+  `);
+  const findByName = db.prepare(`
+    SELECT spa.id AS assignment_id, spa.product_id AS product_id
+    FROM shop_product_assignments spa
+    JOIN customer_products cp ON cp.id = spa.product_id
+    WHERE spa.shop_id = ? AND LOWER(cp.name) = LOWER(?)
+  `);
+  const link = db.prepare('UPDATE order_items SET shop_product_assignment_id = ?, product_id = ? WHERE id = ?');
+
+  const run = db.transaction(() => {
+    let linked = 0;
+    for (const row of unlinked) {
+      let matches: any[] = [];
+      if (row.item_number) {
+        matches = findByNumber.all(row.shop_id, row.item_number) as any[];
+      }
+      if (matches.length !== 1 && row.item_name) {
+        const byName = findByName.all(row.shop_id, row.item_name) as any[];
+        if (byName.length === 1) matches = byName;
+      }
+      if (matches.length === 1) {
+        link.run(matches[0].assignment_id, matches[0].product_id, row.item_id);
+        linked++;
+      }
+    }
+    return linked;
+  });
+
+  return run();
+}
+
+/**
+ * Einmalige Migration: bisherige "Restbestände" → "Gesamtbestände".
+ *
+ * Bisher wurde `stock_quantity` bei jeder Bestellung fortlaufend heruntergezählt
+ * (Restbestand). Im neuen Modell ist `stock_quantity` der Gesamtbestand, und der
+ * verfügbare Bestand wird bei jeder Anfrage aus den Bestellungen abgeleitet
+ * (siehe api/services/stock.ts). Damit historische Verkäufe nicht doppelt
+ * abgezogen werden, wird der bisher bereits bestandswirksame Verbrauch einmalig
+ * wieder aufgeschlagen:
+ *
+ *   Gesamtbestand = bisheriger Wert + bestandswirksamer Verbrauch
+ *
+ * Bestandswirksamer Verbrauch = Summe aller Positionen bezahlter/offener
+ * Bestellungen des jeweiligen Shops (ohne Storno / fehlgeschlagene Zahlung) –
+ * exakt dieselbe Abgrenzung wie in api/services/stock.ts. Läuft genau einmal
+ * (Flag in der `settings`-Tabelle), damit ein Neustart den Wert nicht erneut
+ * erhöht.
+ *
+ * Ausgenommen: das LF-Gamer Test-Trikot (siehe STOCK_TOTAL_MIGRATION_EXCLUDED_ASSIGNMENTS),
+ * dessen Wert bewusst bereits als Gesamtbestand gepflegt wurde.
+ *
+ * @returns Anzahl umgerechneter Assignments inkl. Details für das Log.
+ */
+export function migrateStockQuantityToTotals(): { migrated: number; details: Array<{ assignment_id: string; from: number; consumed: number; to: number }> } {
+  const FLAG_KEY = 'stock_quantity_total_semantics_migrated_v1';
+
+  // Assignments, die NICHT umgerechnet werden. Das LF-Gamer Test-Trikot wurde
+  // bewusst bereits mit einem Gesamtbestand (2) gepflegt, damit es nicht
+  // fälschlich auf 3 erhöht wird.
+  const EXCLUDED_ASSIGNMENTS: string[] = [
+    'c337d1be-9d34-4a74-b40d-d67b6f319f9b', // LF-Gamer "Test - Trikot" (third-31)
+  ];
+
+  const already = db.prepare('SELECT value FROM settings WHERE key = ?').get(FLAG_KEY) as any;
+  if (already) return { migrated: 0, details: [] };
+
+  const rows = db.prepare(`
+    SELECT
+      spa.id AS assignment_id,
+      spa.stock_quantity AS stock_quantity,
+      COALESCE((
+        SELECT SUM(MAX(0, oi.quantity - COALESCE(oi.cancelled_quantity, 0)))
+        FROM order_items oi
+        JOIN orders o ON o.id = oi.order_id
+        WHERE oi.shop_product_assignment_id = spa.id
+          AND o.shop_id = spa.shop_id
+          AND LOWER(COALESCE(o.status, '')) NOT IN ('cancelled','canceled')
+          AND LOWER(COALESCE(o.payment_status, '')) NOT IN ('failed','cancelled','canceled','aborted','expired')
+      ), 0) AS consumed
+    FROM shop_product_assignments spa
+    WHERE spa.stock_enabled = 1
+  `).all() as any[];
+
+  const update = db.prepare('UPDATE shop_product_assignments SET stock_quantity = ? WHERE id = ?');
+  const details: Array<{ assignment_id: string; from: number; consumed: number; to: number }> = [];
+
+  const run = db.transaction(() => {
+    for (const row of rows) {
+      const assignmentId = String(row.assignment_id);
+      if (EXCLUDED_ASSIGNMENTS.includes(assignmentId)) continue;
+      const consumed = Number(row.consumed) || 0;
+      if (consumed <= 0) continue;
+      const from = Number(row.stock_quantity) || 0;
+      const to = from + consumed;
+      update.run(to, assignmentId);
+      details.push({ assignment_id: assignmentId, from, consumed, to });
+    }
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(FLAG_KEY, new Date().toISOString());
+  });
+  run();
+
+  return { migrated: details.length, details };
 }
 
 export default db;

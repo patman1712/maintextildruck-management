@@ -254,7 +254,15 @@ export interface ShopProductAssignment {
   supplier_id?: string; // NEW
   donation_amount?: number;
   stock_enabled?: boolean | number;
+  /** Gesamtbestand (vom Shopbetreiber gepflegte Gesamtmenge). */
   stock_quantity?: number;
+  /** Berechnete Bestandsfelder (zentrale Bestandslogik). */
+  stock_total?: number;
+  stock_sold?: number;
+  stock_reserved?: number;
+  stock_available?: number;
+  available?: boolean;
+  sold_out?: boolean;
 }
 
 interface AppState {

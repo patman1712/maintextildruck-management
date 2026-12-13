@@ -17,6 +17,7 @@ interface ShopContext {
   shopKey: string;
   template?: any;
   customTemplateActive?: boolean;
+  blockSoldOutProductDetails?: boolean;
   templateContext?: Record<string, any>;
 }
 
@@ -33,7 +34,7 @@ const getHeroObj = (img: string | HeroImage): HeroImage => {
 };
 
 const ShopHome: React.FC = () => {
-  const { shop, categories, shopBaseUrl, template, customTemplateActive, templateContext } = useOutletContext<ShopContext>();
+  const { shop, categories, shopBaseUrl, template, customTemplateActive, blockSoldOutProductDetails, templateContext } = useOutletContext<ShopContext>();
   const navigate = useNavigate();
   const [products, setProducts] = useState<any[]>([]); // Using any for extended product interface
   const [loading, setLoading] = useState(true);
@@ -119,7 +120,7 @@ const ShopHome: React.FC = () => {
   const productGrid = (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
         {products.length > 0 ? products.map(product => (
-            <ProductTile key={product.assignment_id} product={product} shopId={shop.id} shopBaseUrl={shopBaseUrl} />
+            <ProductTile key={product.assignment_id} product={product} shopId={shop.id} shopBaseUrl={shopBaseUrl} blockSoldOutDetails={blockSoldOutProductDetails} />
         )) : (
             <div className="col-span-full text-center py-20 text-slate-400">
                 <p>{loading ? 'Lade Produkte...' : 'Keine Produkte gefunden.'}</p>
@@ -230,6 +231,15 @@ const ShopHome: React.FC = () => {
       image: p.files?.[0]?.thumbnail_url || p.files?.[0]?.file_url || '',
       product_number: p.product_number || '',
       description: p.description || '',
+      // Zentrale Verfügbarkeit (Server-seitig aus dem tatsächlich verfügbaren Bestand berechnet).
+      available: p.available !== false,
+      sold_out: p.available === false,
+      stock_total: p.stock_total ?? 0,
+      stock_sold: p.stock_sold ?? 0,
+      stock_reserved: p.stock_reserved ?? 0,
+      stock_available: p.stock_available ?? 0,
+      // Tatsächlicher Kategoriename des Produkts.
+      category_name: p.category_name || '',
     })),
   };
 

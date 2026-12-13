@@ -23,8 +23,21 @@ export interface CategoryFeaturedProductsConfig {
   available_only: boolean;
 }
 
+/**
+ * Optionale Funktion "block_sold_out_product_details".
+ *
+ * Bei aktivierter Funktion bleiben ausverkaufte Produkte in den Produktlisten
+ * sichtbar, sind aber nicht mehr über ihre Produktdetailseite erreichbar
+ * (Weiterleitung zur Kategorie) und erscheinen nicht in den dynamischen
+ * Kategorie-Mega-Menüs.
+ */
+export interface BlockSoldOutProductDetailsConfig {
+  enabled: boolean;
+}
+
 export interface DesignFeatures {
   category_featured_products?: CategoryFeaturedProductsConfig;
+  block_sold_out_product_details?: BlockSoldOutProductDetailsConfig;
 }
 
 export interface NormalizedDesignFeatures {
@@ -91,8 +104,17 @@ export function normalizeDesignFeatures(raw: unknown): NormalizedDesignFeatures 
     }
   }
 
+  const blockSoldOut = rawFeatures.block_sold_out_product_details;
+  if (blockSoldOut !== undefined) {
+    if (!isPlainObject(blockSoldOut)) {
+      warnings.push('manifest.json: "features.block_sold_out_product_details" muss ein Objekt sein – wird ignoriert.');
+    } else {
+      features.block_sold_out_product_details = { enabled: blockSoldOut.enabled === true };
+    }
+  }
+
   for (const key of Object.keys(rawFeatures)) {
-    if (key !== 'category_featured_products') {
+    if (key !== 'category_featured_products' && key !== 'block_sold_out_product_details') {
       warnings.push(`manifest.json: Unbekanntes Feature "${key}" wird ignoriert.`);
     }
   }
@@ -125,4 +147,27 @@ export function readCategoryFeaturedConfig(shopRow: unknown): CategoryFeaturedPr
     sort: normalizeSort(cfg.sort),
     available_only: cfg.available_only === true,
   };
+}
+
+/**
+ * Liest die gespeicherte Feature-Konfiguration eines Shops und liefert die
+ * aktive `block_sold_out_product_details`-Konfiguration – oder null, wenn das
+ * Feature fehlt/deaktiviert ist (Standardfall, z. B. Standard-Shopdesigns).
+ */
+export function readBlockSoldOutProductDetailsConfig(shopRow: unknown): BlockSoldOutProductDetailsConfig | null {
+  const raw = (shopRow as { custom_template_features?: string | null } | null | undefined)?.custom_template_features;
+  if (!raw) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  const cfg = (parsed as { features?: { block_sold_out_product_details?: unknown } } | null)
+    ?.features?.block_sold_out_product_details;
+  if (!isPlainObject(cfg) || cfg.enabled !== true) return null;
+
+  return { enabled: true };
 }

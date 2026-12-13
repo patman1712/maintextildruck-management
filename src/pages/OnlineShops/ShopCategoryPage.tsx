@@ -16,6 +16,7 @@ interface ShopContext {
   shopKey: string;
   template?: any;
   customTemplateActive?: boolean;
+  blockSoldOutProductDetails?: boolean;
   templateContext?: Record<string, any>;
 }
 
@@ -42,7 +43,7 @@ function collectDescendantCategoryIds(categories: ShopCategory[], rootId: string
 
 const ShopCategoryPage: React.FC = () => {
   const { categorySlug } = useParams<{ shopId: string; categorySlug: string }>();
-  const { shop, categories, primaryColor, shopBaseUrl, template, customTemplateActive, templateContext } = useOutletContext<ShopContext>();
+  const { shop, categories, primaryColor, shopBaseUrl, template, customTemplateActive, blockSoldOutProductDetails, templateContext } = useOutletContext<ShopContext>();
   const [products, setProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [accessChecked, setAccessChecked] = useState(false);
@@ -230,7 +231,7 @@ const ShopCategoryPage: React.FC = () => {
             <div className="col-span-full py-20 text-center text-slate-400">Keine Produkte in dieser Kategorie gefunden.</div>
         ) : (
             products.map(product => (
-                <ProductTile key={product.assignment_id} product={product} shopId={shop.id} shopBaseUrl={shopBaseUrl} />
+                <ProductTile key={product.assignment_id} product={product} shopId={shop.id} shopBaseUrl={shopBaseUrl} blockSoldOutDetails={blockSoldOutProductDetails} />
             ))
         )}
     </div>
@@ -338,6 +339,15 @@ const ShopCategoryPage: React.FC = () => {
       url: `${shopBaseUrl}/product/${p.product_id}`,
       image: p.files?.[0]?.thumbnail_url || p.files?.[0]?.file_url || '',
       product_number: p.product_number || '',
+      // Zentrale Verfügbarkeit (Server-seitig aus dem tatsächlich verfügbaren Bestand berechnet).
+      available: p.available !== false,
+      sold_out: p.available === false,
+      stock_total: p.stock_total ?? 0,
+      stock_sold: p.stock_sold ?? 0,
+      stock_reserved: p.stock_reserved ?? 0,
+      stock_available: p.stock_available ?? 0,
+      // Tatsächlicher Kategoriename des Produkts (Fallback: aufgerufene Kategorie).
+      category_name: p.category_name || currentCategory?.name || '',
     })),
   };
 

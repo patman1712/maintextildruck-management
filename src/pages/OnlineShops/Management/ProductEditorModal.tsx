@@ -1388,16 +1388,36 @@ const ProductEditorModal: React.FC<ProductEditorModalProps> = ({ isOpen, onClose
                                 </span>
                             </label>
                             {formData.stock_enabled && (
-                                <div className="mt-3">
-                                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Bestand</label>
-                                    <input
-                                        type="number"
-                                        min={0}
-                                        className="w-full text-sm border border-slate-300 rounded p-2"
-                                        value={formData.stock_quantity}
-                                        onChange={(e) => setFormData({ ...formData, stock_quantity: Math.max(0, Number(e.target.value) || 0) })}
-                                    />
-                                    <div className="text-xs text-slate-500 mt-1">Bei 0 wird der Artikel im Shop als „Aktuell ausverkauft“ angezeigt.</div>
+                                <div className="mt-3 space-y-3">
+                                    <div>
+                                        <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Gesamtbestand</label>
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            className="w-full text-sm border border-slate-300 rounded p-2"
+                                            value={formData.stock_quantity}
+                                            onChange={(e) => setFormData({ ...formData, stock_quantity: Math.max(0, Number(e.target.value) || 0) })}
+                                        />
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-2 text-center">
+                                        <div className="bg-white border border-slate-200 rounded p-2">
+                                            <div className="text-[10px] font-bold uppercase text-slate-500">Verkauft</div>
+                                            <div className="text-sm font-black text-slate-900">{Math.max(0, Number((assignment as any)?.stock_sold) || 0)}</div>
+                                        </div>
+                                        <div className="bg-white border border-slate-200 rounded p-2">
+                                            <div className="text-[10px] font-bold uppercase text-slate-500">Reserviert</div>
+                                            <div className="text-sm font-black text-slate-900">{Math.max(0, Number((assignment as any)?.stock_reserved) || 0)}</div>
+                                        </div>
+                                        <div className="bg-white border border-slate-200 rounded p-2">
+                                            <div className="text-[10px] font-bold uppercase text-slate-500">Verfügbar</div>
+                                            <div className={`text-sm font-black ${((assignment as any)?.available === false) ? 'text-red-600' : 'text-emerald-600'}`}>
+                                                {Math.max(0, Number((assignment as any)?.stock_available) || 0)}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="text-xs text-slate-500">
+                                        Verfügbar = Gesamtbestand − Verkäufe − Reservierungen (automatisch). Bei 0 wird der Artikel als „Aktuell ausverkauft" angezeigt.
+                                    </div>
                                 </div>
                             )}
                         </div>

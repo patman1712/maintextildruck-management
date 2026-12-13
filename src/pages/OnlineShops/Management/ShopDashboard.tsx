@@ -2755,9 +2755,22 @@ const ShopDashboard: React.FC = () => {
                                                 </span>
                                             )}
                                             {(sp.stock_enabled === 1 || sp.stock_enabled === true) ? (
-                                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${Number(sp.stock_quantity) <= 0 ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                                                    Bestand: {Math.max(0, Number(sp.stock_quantity) || 0)}
-                                                </span>
+                                                <>
+                                                    <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-bold">
+                                                        Gesamt: {Math.max(0, Number(sp.stock_quantity) || 0)}
+                                                    </span>
+                                                    <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded font-bold">
+                                                        Verkauft: {Math.max(0, Number((sp as any).stock_sold) || 0)}
+                                                    </span>
+                                                    {Number((sp as any).stock_reserved) > 0 && (
+                                                        <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-bold">
+                                                            Reserviert: {Math.max(0, Number((sp as any).stock_reserved) || 0)}
+                                                        </span>
+                                                    )}
+                                                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${(sp as any).available === false ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                                                        Verfügbar: {Math.max(0, Number((sp as any).stock_available) || 0)}
+                                                    </span>
+                                                </>
                                             ) : (
                                                 <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-medium">
                                                     Bestand: aus

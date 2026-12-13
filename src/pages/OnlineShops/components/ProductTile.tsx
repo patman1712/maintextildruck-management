@@ -7,6 +7,12 @@ interface ProductTileProps {
     product: any;
     shopId: string;
     shopBaseUrl: string;
+    /**
+     * Optionales Custom-Design-Feature "block_sold_out_product_details".
+     * Nur bei true bleiben ausverkaufte Produkte sichtbar, sind aber nicht mehr
+     * über ihre Produktdetailseite anklickbar. Standard-Designs: false/undefined.
+     */
+    blockSoldOutDetails?: boolean;
 }
 
 type ColorMap = Record<string, string>;
@@ -71,7 +77,7 @@ const getColorVarIdsForShop = async (shopId: string): Promise<Set<string>> => {
     return colorVarIdsPromiseByShop[shopId] as Promise<Set<string>>;
 };
 
-export const ProductTile: React.FC<ProductTileProps> = ({ product, shopId, shopBaseUrl }) => {
+export const ProductTile: React.FC<ProductTileProps> = ({ product, shopId, shopBaseUrl, blockSoldOutDetails }) => {
     
     // Parse variants if available
     let sizes: string[] = [];
@@ -188,17 +194,16 @@ export const ProductTile: React.FC<ProductTileProps> = ({ product, shopId, shopB
     // TODO: Connect this to backend "is_new" field later
     // For now we assume if product.is_new is true, or we could add a field in shop_products table
     const isNew = product.is_featured === 1 || product.is_featured === true || product.is_new === true;
-    const isSoldOut = (product as any)?.stock_enabled === 1 || (product as any)?.stock_enabled === true
-        ? (Number((product as any)?.stock_quantity) || 0) <= 0
-        : false;
+    // Zentrale Verfügbarkeit: `available` ist ein echter Boolean aus dem tatsächlich
+    // verfügbaren Bestand (Gesamtbestand − Verkäufe − Reservierungen).
+    const isSoldOut = (product as any)?.available === false;
     const tileThumbUrl = toAbsoluteMediaUrl(product?.files?.[0]?.thumbnail_url);
     const tileFileUrl = toAbsoluteMediaUrl(product?.files?.[0]?.file_url);
     const tileSrc = tileFileUrl || tileThumbUrl || '';
     const tileSrcSet = tileThumbUrl && tileFileUrl ? `${tileThumbUrl} 300w, ${tileFileUrl} 1200w` : undefined;
 
-    return (
-        <div className="group block relative bg-white rounded-xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 border border-slate-100">
-            <Link to={`${shopBaseUrl}/product/${product.product_id}`} className="block h-full flex flex-col">
+    const tileBody = (
+        <>
                 <div className="relative aspect-[3/4] bg-white overflow-hidden">
                     {product.files && product.files.length > 0 && (product.files[0].thumbnail_url || product.files[0].file_url) ? (
                         <>
@@ -279,16 +284,33 @@ export const ProductTile: React.FC<ProductTileProps> = ({ product, shopId, shopB
                     </div>
                     
                     <div className="mt-auto pt-3 flex items-center justify-between border-t border-slate-50">
-                        <span className="font-extrabold text-lg text-slate-900">
-                            {showFrom && <span className="text-xs font-normal text-slate-500 mr-1">Ab</span>}
-                            € {displayPrice.toFixed(2)}
-                        </span>
+                        {blockSoldOutDetails && isSoldOut ? (
+                            <span className="font-black text-lg text-slate-900 uppercase tracking-widest">Verkauft</span>
+                        ) : (
+                            <span className="font-extrabold text-lg text-slate-900">
+                                {showFrom && <span className="text-xs font-normal text-slate-500 mr-1">Ab</span>}
+                                € {displayPrice.toFixed(2)}
+                            </span>
+                        )}
                         <span className="text-xs font-bold text-red-600 uppercase opacity-0 group-hover:opacity-100 transition-opacity -translate-x-2 group-hover:translate-x-0 duration-300">
                             Zum Produkt
                         </span>
                     </div>
                 </div>
-            </Link>
+        </>
+    );
+
+    return (
+        <div className="group block relative bg-white rounded-xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 border border-slate-100">
+            {blockSoldOutDetails && isSoldOut ? (
+                <div className="block h-full flex flex-col cursor-not-allowed" aria-disabled="true" title="Aktuell ausverkauft">
+                    {tileBody}
+                </div>
+            ) : (
+                <Link to={`${shopBaseUrl}/product/${product.product_id}`} className="block h-full flex flex-col">
+                    {tileBody}
+                </Link>
+            )}
         </div>
     );
 };

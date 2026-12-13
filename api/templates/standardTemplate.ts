@@ -138,6 +138,89 @@ export const STANDARD_TEMPLATE_ENTRY = `<!DOCTYPE html>
 </template>
 
 <!-- ============================================================
+     BESTELLABSCHLUSS (order_success) – OPTIONAL.
+     Wird nach erfolgreicher Bestellung angezeigt. Fehlt dieser Block,
+     wird automatisch die native Bestellabschlussseite des Shops verwendet.
+     Alle Werte stammen aus der gespeicherten Bestellung.
+     ============================================================ -->
+<template data-page="order_success">
+  <section class="tpl-section tpl-narrow">
+    <div class="tpl-success-head">
+      <div class="tpl-success-badge">✓</div>
+      <h1>Vielen Dank für deine Bestellung!</h1>
+      <p>Bestellung <strong>#{{order_number}}</strong> ist bei uns eingegangen.</p>
+    </div>
+
+    <div class="tpl-status">
+      <strong>{{payment_status_label}}</strong>
+      {{#payment_pending}} – Bitte schließe die Zahlung noch ab.{{/payment_pending}}
+      {{#payment_failed}} – Die Zahlung ist fehlgeschlagen.{{/payment_failed}}
+      {{#payment_cancelled}} – Die Zahlung wurde abgebrochen.{{/payment_cancelled}}
+    </div>
+
+    {{#is_vorkasse}}
+    <div class="tpl-bank">
+      <h3>Zahlungsinformationen (Vorkasse)</h3>
+      {{#bank_name}}<p><strong>Empfänger:</strong> {{bank_name}}</p>{{/bank_name}}
+      {{#bank_iban}}<p><strong>IBAN:</strong> {{bank_iban}}</p>{{/bank_iban}}
+      {{#bank_bic}}<p><strong>BIC:</strong> {{bank_bic}}</p>{{/bank_bic}}
+      <p><strong>Verwendungszweck:</strong> {{purpose}}</p>
+      <p><strong>Betrag:</strong> {{total}}</p>
+    </div>
+    {{/is_vorkasse}}
+
+    <h2>Bestellübersicht</h2>
+    <ul class="tpl-meta">
+      <li><span>Bestellnummer</span><strong>{{order_number}}</strong></li>
+      <li><span>Bestelldatum</span><strong>{{order_date}}</strong></li>
+      <li><span>Bestellstatus</span><strong>{{order_status_label}}</strong></li>
+      <li><span>Zahlungsstatus</span><strong>{{payment_status_label}}</strong></li>
+      <li><span>Zahlungsart</span><strong>{{payment_method_label}}</strong></li>
+      <li><span>Versandart</span><strong>{{shipping_method_label}}</strong></li>
+      {{#delivery_time}}<li><span>Lieferzeit</span><strong>{{delivery_time}}</strong></li>{{/delivery_time}}
+      <li><span>Kunde</span><strong>{{customer_name}}</strong></li>
+    </ul>
+
+    <h2>Rechnungsadresse</h2>
+    <p>{{customer_name}}<br>{{billing_address}}</p>
+
+    <h2>Lieferadresse</h2>
+    <p>{{shipping_address}}</p>
+
+    <h2>Bestellte Artikel</h2>
+    <div class="tpl-order-items">
+      {{#order_items}}
+      <div class="tpl-order-item">
+        {{#image}}<img src="{{image}}" alt="{{name}}" loading="lazy">{{/image}}
+        <div class="tpl-order-item-info">
+          <strong>{{name}}</strong>
+          {{#sku}}<span>Art.-Nr.: {{sku}}</span>{{/sku}}
+          {{#variant}}<span>{{variant}}</span>{{/variant}}
+          <span>{{quantity}} × {{unit_price}}</span>
+        </div>
+        <span class="tpl-order-item-total">{{total_price}}</span>
+      </div>
+      {{/order_items}}
+    </div>
+
+    <div class="tpl-totals">
+      <div><span>Warenwert</span><span>{{subtotal}}</span></div>
+      {{#has_discount}}<div><span>Rabatt{{#voucher_code}} ({{voucher_code}}){{/voucher_code}}</span><span>−{{discount}}</span></div>{{/has_discount}}
+      <div><span>Versandkosten</span><span>{{shipping_cost}}</span></div>
+      <div><span>Netto</span><span>{{net}}</span></div>
+      <div><span>inkl. MwSt.</span><span>{{tax}}</span></div>
+      <div class="tpl-total"><span>Gesamtbetrag</span><span>{{total}}</span></div>
+    </div>
+
+    <div class="tpl-actions">
+      {{#is_logged_in}}<a class="tpl-btn" href="{{order_status_url}}">Bestellstatus ansehen</a>{{/is_logged_in}}
+      {{#is_logged_in}}<a class="tpl-btn tpl-btn-ghost" href="{{account_url}}">Meine Bestellungen</a>{{/is_logged_in}}
+      <a class="tpl-btn tpl-btn-ghost" href="{{shop_url}}">Zurück zum Shop</a>
+    </div>
+  </section>
+</template>
+
+<!-- ============================================================
      RECHTS-/INHALTSSEITEN (Impressum, Datenschutz, Über uns, Kontakt, …)
      ============================================================ -->
 <template data-page="content">
@@ -319,6 +402,109 @@ img { max-width: 100%; display: block; }
   text-align: center;
 }
 
+/* ---------- Bestellabschluss ---------- */
+.tpl-success-head { text-align: center; margin-bottom: 32px; }
+.tpl-success-badge {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 18px;
+  border-radius: 50%;
+  background: #dcfce7;
+  color: #16a34a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 34px;
+  font-weight: 900;
+}
+.tpl-success-head h1 { margin: 0 0 10px; font-size: 32px; font-weight: 900; }
+.tpl-success-head p { margin: 0; color: #475569; }
+.tpl-status {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-bottom: 24px;
+  font-size: 15px;
+}
+.tpl-bank {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 24px;
+}
+.tpl-bank h3 { margin: 0 0 12px; font-size: 16px; font-weight: 800; }
+.tpl-bank p { margin: 4px 0; font-size: 14px; }
+.tpl-meta {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 28px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+}
+.tpl-meta li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.tpl-meta span {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #64748b;
+  font-weight: 800;
+}
+.tpl-meta strong { font-size: 14px; }
+.tpl-order-items { display: flex; flex-direction: column; gap: 12px; margin-bottom: 28px; }
+.tpl-order-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px;
+}
+.tpl-order-item img {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  background: #f8fafc;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.tpl-order-item-info { display: flex; flex-direction: column; gap: 2px; flex: 1; font-size: 13px; }
+.tpl-order-item-info strong { font-size: 14px; }
+.tpl-order-item-info span { color: #64748b; }
+.tpl-order-item-total { font-weight: 900; white-space: nowrap; }
+.tpl-totals { border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 28px; }
+.tpl-totals > div { display: flex; justify-content: space-between; font-size: 14px; padding: 5px 0; }
+.tpl-totals .tpl-total {
+  border-top: 2px solid #0f172a;
+  margin-top: 8px;
+  padding-top: 12px;
+  font-size: 18px;
+  font-weight: 900;
+}
+.tpl-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.tpl-btn {
+  display: inline-block;
+  padding: 12px 22px;
+  border-radius: 10px;
+  background: var(--tpl-primary);
+  color: var(--tpl-secondary);
+  font-weight: 800;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+}
+.tpl-btn-ghost { background: transparent; color: #334155; border: 2px solid #e2e8f0; }
+
 /* ---------- Mobil ---------- */
 @media (max-width: 768px) {
   .tpl-header { height: auto; padding: 12px 16px; flex-direction: column; gap: 12px; }
@@ -326,6 +512,7 @@ img { max-width: 100%; display: block; }
   .tpl-hero { padding: 56px 20px; }
   .tpl-hero h1 { font-size: 32px; }
   .tpl-section { padding: 36px 16px; }
+  .tpl-success-head h1 { font-size: 26px; }
 }
 `;
 
@@ -531,6 +718,9 @@ export const STANDARD_TEMPLATE_MANIFEST = `{
       "limit": 3,
       "sort": "price_desc",
       "available_only": true
+    },
+    "block_sold_out_product_details": {
+      "enabled": false
     }
   }
 }
@@ -559,13 +749,14 @@ Vorgehen:
   4. Toggle auf "Custom Design aktiv" stellen und speichern.
 
 Seiten-Blöcke (<template data-page="NAME">):
-  layout    Rahmen für ALLE Seiten – muss {{content}} enthalten
-  home      Startseite
-  category  Kategorieseite
-  product   Produktseite
-  cart      Warenkorb
-  checkout  Kasse
-  content   Rechts-/Inhaltsseiten (Impressum, Datenschutz, ...)
+  layout        Rahmen für ALLE Seiten – muss {{content}} enthalten
+  home          Startseite
+  category      Kategorieseite
+  product       Produktseite
+  cart          Warenkorb
+  checkout      Kasse
+  order_success Bestellabschlussseite (OPTIONAL – siehe unten)
+  content       Rechts-/Inhaltsseiten (Impressum, Datenschutz, ...)
 
 Platzhalter:
   Einfacher Wert (HTML-sicher):  {{shop_name}}
@@ -583,8 +774,28 @@ Globale Werte:
 
 Listen:
   {{#categories}} -> {{name}} {{url}}  (optional zusätzlich {{#featured_products}}, siehe Feature)
-  {{#products}}   -> {{name}} {{price}} {{url}} {{image}} {{product_number}}
+  {{#products}}   -> {{name}} {{price}} {{url}} {{image}} {{product_number}} {{available}} {{category_name}}
   {{#cart_items}} -> {{name}} {{price}} {{quantity}} {{image}} {{size}} {{color}}
+
+Verfügbarkeit in Produktlisten ({{#products}}):
+  {{available}}      echter Boolean (true/false) aus dem aktuellen Lagerbestand.
+                     true  = Produkt bestellbar (Lager > 0 oder keine Bestandsführung)
+                     false = ausverkauft (Lager 0)
+                     Wird der Lagerbestand später wieder erhöht, ist das Produkt
+                     automatisch wieder verfügbar (kein dauerhafter "verkauft"-Status).
+  {{sold_out}}       Gegenstück zu {{available}} (true = ausverkauft).
+  {{stock_total}}    Gesamtbestand (vom Betreiber gepflegte Gesamtmenge)
+  {{stock_sold}}     bereits bestandswirksam verkaufte Stück
+  {{stock_reserved}} aktuell reservierte (noch nicht bezahlte) Stück
+  {{stock_available}}aktuell verfügbarer Restbestand (Gesamt − Verkauft − Reserviert)
+  {{category_name}}  tatsächlicher Name der Produktkategorie (leer, falls keine).
+  Beispiel:
+    {{#products}}
+      {{#available}}<a href="{{url}}">{{name}} – {{price}}</a>{{/available}}
+      {{^available}}<span class="sold-out">{{name}} – Ausverkauft</span>{{/available}}
+    {{/products}}
+  Hinweis: Die Angabe "€" nicht zusätzlich schreiben, wenn {{price}} in Produktlisten
+  bereits formatiert vorliegt (siehe unten).
 
 Inhaltsseiten:
   {{content_title}}  Titel der Seite (z.B. "Impressum")
@@ -684,6 +895,106 @@ Rechnung (invoice.json):
     footer_note         Hinweis unter dem Gesamtbetrag
     footer_website      Webseite in der Fußzeile
 
+Bestellabschlussseite (order_success) – OPTIONAL:
+  Nach einer erfolgreichen Bestellung wird der Kunde automatisch auf die
+  Bestellabschlussseite geleitet. Gestaltet man den Block
+  <template data-page="order_success">, wird AUSSCHLIESSLICH dieser verwendet.
+  Fehlt der Block, wird die native Bestellabschlussseite des Shopsystems
+  angezeigt (bestehende Designs bleiben dadurch unverändert).
+
+  Der Block wird im bestehenden Layout gerendert (Header/Navigation/Footer aus
+  dem layout-Block sowie die Stylesheets gelten weiterhin). {{content}} ist hier
+  der native Standard-Inhalt der Seite und kann optional eingebunden werden.
+
+  Verfügbare Variablen (alle stammen aus der gespeicherten Bestellung):
+    {{order_number}}          Bestellnummer
+    {{invoice_number}}        Rechnungsnummer (falls vorhanden)
+    {{order_date}}            Bestelldatum und Uhrzeit (z.B. "14.12.2026, 15:30")
+    {{order_status}}          roher Bestellstatus (z.B. "active")
+    {{order_status_label}}    übersetzter Bestellstatus (z.B. "In Bearbeitung")
+    {{payment_status}}        roher Zahlungsstatus
+    {{payment_status_label}}  übersetzter Zahlungsstatus
+    {{payment_method}}        gewählte Zahlungsart (z.B. "PayPal", "Vorkasse")
+    {{payment_method_label}}  übersetzte Zahlungsart
+    {{shipping_method}}       gewählte Versandart ("dhl" / "pickup")
+    {{shipping_method_label}} übersetzte Versandart ("Versand (DHL)" / "Abholung")
+    {{delivery_time}}         voraussichtliche Lieferzeit (falls vorhanden)
+    {{customer_name}}         Name des Kunden
+    {{customer_email}}        E-Mail des Kunden
+    {{billing_address}}       Rechnungsadresse
+    {{shipping_address}}      Lieferadresse
+    {{subtotal}}              Warenwert           (formatiert, z.B. "59,90 €")
+    {{discount}}              Rabatt/Gutschein    (formatiert)
+    {{shipping_cost}}         Versandkosten       (formatiert)
+    {{net}}                   Nettobetrag         (formatiert)
+    {{tax}}                   enthaltene MwSt.    (formatiert)
+    {{total}}                 Gesamtbetrag        (formatiert)
+    {{order_status_url}}      Link zum Bestellstatus (Kundenkonto)
+    {{shop_url}}              Link zur Shop-Startseite
+    {{account_url}}           Link zu "Meine Bestellungen"
+    {{purpose}}               Verwendungszweck (Vorkasse)
+    {{order_items}}           Liste der Artikel (siehe unten)
+    {{item_count}}            Gesamtstückzahl
+
+  Bedingungen (Rendering nur bei passendem Zustand):
+    {{#payment_paid}}...{{/payment_paid}}            Zahlung erfolgreich
+    {{#payment_pending}}...{{/payment_pending}}      Zahlung ausstehend
+    {{#payment_failed}}...{{/payment_failed}}        Zahlung fehlgeschlagen
+    {{#payment_cancelled}}...{{/payment_cancelled}}  Zahlung abgebrochen
+    {{#is_vorkasse}}...{{/is_vorkasse}}              Zahlungsart Vorkasse
+    {{#is_pickup}}...{{/is_pickup}}                  Abholung statt Versand
+    {{#has_discount}}...{{/has_discount}}            Rabatt/Gutschein vorhanden
+    {{#shipping_address_different}}...{{/shipping_address_different}}
+    {{#email_sent}}...{{/email_sent}}                Bestätigungs-Mail versendet
+    {{#is_logged_in}}...{{/is_logged_in}}            Kunde ist angemeldet
+
+  Bankdaten (nur bei Vorkasse und noch nicht bezahlt, jeweils einzeln prüfbar):
+    {{bank_name}} {{bank_iban}} {{bank_bic}}
+
+  Artikel-Schleife {{#order_items}}:
+    {{id}}          Positions-ID
+    {{name}}        Produktname
+    {{image}}       Produktbild (absolute URL oder /shop-assets/...)
+    {{sku}}         Artikelnummer (falls vorhanden)
+    {{variant}}     Variante (z.B. "Schwarz · L")
+    {{color}}       Farbe
+    {{size}}        Größe
+    {{quantity}}    Bestellmenge
+    {{unit_price}}  Einzelpreis  (formatiert)
+    {{total_price}} Gesamtpreis der Position (formatiert)
+    {{url}}         Link zum Kundenkonto (Bestellstatus)
+
+  Beispiel:
+    <template data-page="order_success">
+      <section class="tpl-section tpl-narrow">
+        <h1>Vielen Dank für deine Bestellung!</h1>
+        <p>Bestellnummer: <strong>{{order_number}}</strong> · {{order_date}}</p>
+        <p>Status: {{order_status_label}} · Zahlung: {{payment_status_label}}</p>
+        {{#is_vorkasse}}
+          <div class="bank">
+            {{#bank_iban}}<p>IBAN: {{bank_iban}}</p>{{/bank_iban}}
+            <p>Verwendungszweck: {{purpose}}</p>
+          </div>
+        {{/is_vorkasse}}
+        {{#order_items}}
+          <div class="item">
+            {{#image}}<img src="{{image}}" alt="{{name}}">{{/image}}
+            <span>{{name}} – {{quantity}} × {{unit_price}} = {{total_price}}</span>
+          </div>
+        {{/order_items}}
+        <p>Gesamtbetrag: <strong>{{total}}</strong></p>
+        <a href="{{shop_url}}">Zurück zum Shop</a>
+      </section>
+    </template>
+
+  Hinweise:
+    - Die Seite basiert auf der gespeicherten Bestellung (nicht auf dem Warenkorb);
+      ein Neuladen löst keine neue Bestellung aus.
+    - Die Seite ist nur über den individuellen Bestell-Link des Kunden erreichbar
+      (nicht erratbares Token); fremde Bestellungen sind nicht abrufbar.
+    - Es wird nur dann eine versendete E-Mail bestätigt, wenn sie tatsächlich
+      versendet wurde ({{#email_sent}}).
+
 Feature-Konfiguration (manifest.json) – OPTIONAL:
   Über eine "manifest.json" im Wurzelverzeichnis des ZIPs können einzelne
   Custom Designs optionale Zusatzfunktionen aktivieren. Fehlt die Datei oder das
@@ -697,6 +1008,9 @@ Feature-Konfiguration (manifest.json) – OPTIONAL:
           "limit": 3,
           "sort": "price_desc",
           "available_only": true
+        },
+        "block_sold_out_product_details": {
+          "enabled": true
         }
       }
     }
@@ -706,6 +1020,28 @@ Feature-Konfiguration (manifest.json) – OPTIONAL:
     limit           Maximale Produkte pro Kategorie (1–12; Standard 3).
     sort            price_desc | price_asc | newest | oldest
     available_only  true = ausverkaufte/nicht bestellbare Produkte ausblenden.
+
+  block_sold_out_product_details – ausverkaufte Produkte schützen:
+    enabled         true/false. Nur bei true gilt das folgende Verhalten; ohne
+                    Aktivierung (oder ohne manifest.json) bleibt der Shop exakt
+                    wie bisher.
+
+    Bei enabled = true:
+      - Ausverkaufte Produkte (Lager 0) bleiben in den Produktübersichten
+        (Startseite, Kategorieseite) SICHTBAR.
+      - Ausverkaufte Produkte sind NICHT über ihre Produktdetailseite
+        erreichbar: Jeder Aufruf (auch alte Direktlinks zu /product/...) wird
+        automatisch auf die zugehörige Kategorieseite weitergeleitet.
+      - Ausverkaufte Produkte erscheinen NICHT in den dynamischen Kategorie-
+        Mega-Menüs ({{#featured_products}}).
+      - Wird der Lagerbestand später wieder erhöht (> 0), ist die
+        Produktdetailseite automatisch wieder erreichbar und das Produkt
+        bestellbar (kein dauerhafter "verkauft"-Status).
+
+    Hinweis: Die Verfügbarkeit wird immer aus dem aktuellen Lagerbestand
+    berechnet ({{available}}). Eine frühere Bestellung führt NICHT dazu, dass
+    ein Produkt dauerhaft als verkauft gilt. Weitere Details zur Verfügbarkeit
+    siehe Abschnitt "Verfügbarkeit in Produktlisten" oben.
 
   Ist das Feature aktiv, enthält jede Kategorie in {{#categories}} zusätzlich
   die Liste {{#featured_products}} mit den Produkten dieser Kategorie. Die Daten
@@ -720,6 +1056,11 @@ Feature-Konfiguration (manifest.json) – OPTIONAL:
     {{price_raw}}       numerischer Preis (z.B. 1234.56) – zum Rechnen/Sortieren
     {{url}}             Link zur Produktdetailseite
     {{available}}       true/false (Verfügbarkeit)
+    {{sold_out}}        true/false (ausverkauft)
+    {{stock_total}}     Gesamtbestand
+    {{stock_sold}}      bereits verkauft
+    {{stock_reserved}}  reserviert
+    {{stock_available}} aktuell verfügbar
     {{description}}     Kurzbeschreibung (falls vorhanden)
     {{original_price}}  ursprünglicher Preis (falls vorhanden, sonst leer)
     {{has_discount}}    true/false (Rabatt vorhanden)

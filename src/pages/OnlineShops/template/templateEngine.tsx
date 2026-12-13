@@ -127,15 +127,10 @@ export function renderTemplateToString(
   for (let pass = 0; pass < 5; pass++) {
     let changed = false;
 
-    // b1) Invertierte Bedingung {{^key}} ... {{/key}} (rendert, wenn leer/falsy)
-    html = html.replace(/\{\{\s*\^\s*([\w-]+)\s*\}\}([\s\S]*?)\{\{\s*\/\s*\1\s*\}\}/g, (_m, key: string, inner: string) => {
-      changed = true;
-      const value = context[key];
-      const isEmpty = Array.isArray(value) ? value.length === 0 : !value;
-      return isEmpty ? renderTemplateToString(inner, context, base) : '';
-    });
-
-    // b2) Schleife/Bedingung {{#key}} ... {{/key}}
+    // b1) Schleife/Bedingung {{#key}} ... {{/key}}
+    //     ZUERST, damit auch invertierte Bedingungen INNERHALB einer Schleife mit dem
+    //     Kontext des jeweiligen Listenelements ausgewertet werden (z. B. {{^available}}
+    //     innerhalb von {{#products}}).
     html = html.replace(/\{\{\s*#\s*([\w-]+)\s*\}\}([\s\S]*?)\{\{\s*\/\s*\1\s*\}\}/g, (_m, key: string, inner: string) => {
       const list = context[key];
       changed = true;
@@ -144,6 +139,14 @@ export function renderTemplateToString(
       }
       // Nicht-Array: als Bedingung nutzen (truthy → einmal rendern, falsy → nichts)
       return list ? renderTemplateToString(inner, context, base) : '';
+    });
+
+    // b2) Invertierte Bedingung {{^key}} ... {{/key}} (rendert, wenn leer/falsy)
+    html = html.replace(/\{\{\s*\^\s*([\w-]+)\s*\}\}([\s\S]*?)\{\{\s*\/\s*\1\s*\}\}/g, (_m, key: string, inner: string) => {
+      changed = true;
+      const value = context[key];
+      const isEmpty = Array.isArray(value) ? value.length === 0 : !value;
+      return isEmpty ? renderTemplateToString(inner, context, base) : '';
     });
 
     if (!changed) break;
@@ -262,6 +265,7 @@ export const SAMPLE_TEMPLATE = `<!-- Custom Design-Template für den Online-Shop
        <template data-page="product">  -> Produktseite
        <template data-page="cart">     -> Warenkorb
        <template data-page="checkout"> -> Checkout
+       <template data-page="order_success"> -> Bestellabschlussseite (OPTIONAL)
 
      Wichtige Platzhalter:
        {{shop_name}} {{logo_url}} {{primary_color}} {{secondary_color}} {{shop_url}} {{year}}
@@ -341,6 +345,21 @@ export const SAMPLE_TEMPLATE = `<!-- Custom Design-Template für den Online-Shop
 <template data-page="checkout">
   <section class="tpl-section">
     {{content}}
+  </section>
+</template>
+
+<template data-page="order_success">
+  <section class="tpl-section">
+    <h1>Vielen Dank für deine Bestellung!</h1>
+    <p>Bestellung <strong>#{{order_number}}</strong> vom {{order_date}} ist bei uns eingegangen.</p>
+    <p>Zahlungsstatus: <strong>{{payment_status_label}}</strong> · Zahlungsart: {{payment_method_label}}</p>
+    {{#is_vorkasse}}<p>Verwendungszweck: {{purpose}} – Betrag: {{total}}</p>{{/is_vorkasse}}
+    <ul>
+      {{#order_items}}<li>{{quantity}} × {{name}}{{#variant}} ({{variant}}){{/variant}} – {{total_price}}</li>{{/order_items}}
+    </ul>
+    <p><strong>Gesamtbetrag: {{total}}</strong></p>
+    <p>Rechnungsadresse: {{billing_address}} · Lieferadresse: {{shipping_address}}</p>
+    <p><a href="{{shop_url}}">Zurück zum Shop</a></p>
   </section>
 </template>
 
