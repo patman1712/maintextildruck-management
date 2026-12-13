@@ -4,10 +4,38 @@ import fs from 'fs-extra';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
-import { DATA_DIR } from '../db.js';
+import db, { DATA_DIR } from '../db.js';
 
 const execAsync = promisify(exec);
 const router = Router();
+
+/**
+ * Gezieltes Backup NUR der SQLite-Datenbank (konsistente Kopie inkl. WAL).
+ * Schnell und zuverlässig, da nicht das gesamte Datenverzeichnis (Uploads etc.)
+ * archiviert wird. Empfohlen vor riskanten Migrationen.
+ */
+router.get('/database', async (req, res) => {
+    let outputPath = '';
+    try {
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const filename = `database-${timestamp}.sqlite`;
+        outputPath = path.join(os.tmpdir(), filename);
+
+        // Offizielle SQLite-Backup-API von better-sqlite3 (WAL-sicher).
+        await (db as any).backup(outputPath);
+
+        res.download(outputPath, filename, (err) => {
+            if (err) {
+                console.error('DB backup download error:', err);
+            }
+            fs.unlink(outputPath).catch(e => console.error('Cleanup error:', e));
+        });
+    } catch (error: any) {
+        console.error('DB backup failed:', error);
+        if (outputPath) fs.unlink(outputPath).catch(() => {});
+        res.status(500).json({ success: false, error: 'DB backup failed: ' + error.message });
+    }
+});
 
 router.get('/download', async (req, res) => {
     try {
