@@ -11,8 +11,134 @@ import {
   issueCategoryAccessToken,
   verifyCategoryPassword
 } from '../services/shopCategoryAccess.js';
+import { readCategoryFeaturedConfig, type CategoryFeaturedProductsConfig } from '../services/designFeatures.js';
 
 const router = Router();
+
+/**
+ * Ermittelt für jeden übergebenen Kategorien-Datensatz (optional) die
+ * "featured_products" – die Produkte der Kategorie gemäß der im Custom-Design
+ * hinterlegten Feature-Konfiguration. Alle Abfragen sind gebündelt (keine
+ * Abfrage pro Kategorie) und berücksichtigen die Kategorie-Passwortsperre.
+ */
+function attachFeaturedProducts(
+  shopId: string,
+  categories: any[],
+  config: CategoryFeaturedProductsConfig,
+  protectedCategoryIds: Set<string>
+): void {
+  const products = db.prepare(`
+    SELECT
+      spa.id as assignment_id,
+      spa.price,
+      spa.category_id,
+      spa.sort_order,
+      spa.created_at,
+      spa.stock_enabled,
+      spa.stock_quantity,
+      cp.id as product_id,
+      cp.name,
+      cp.description
+    FROM shop_product_assignments spa
+    JOIN customer_products cp ON spa.product_id = cp.id
+    WHERE spa.shop_id = ? AND (spa.is_active = 1 OR spa.is_active IS NULL)
+  `).all(shopId) as any[];
+
+  if (products.length === 0) {
+    categories.forEach((c) => { c.featured_products = []; });
+    return;
+  }
+
+  const assignmentIds = products.map((p) => p.assignment_id);
+  const placeholders = assignmentIds.map(() => '?').join(',');
+
+  // Zusätzliche Kategoriezuordnungen (Junction-Tabelle, gebündelt).
+  const mappings = db.prepare(`
+    SELECT spac.shop_product_assignment_id, spac.category_id
+    FROM shop_product_assignment_categories spac
+    WHERE spac.shop_product_assignment_id IN (${placeholders})
+  `).all(...assignmentIds) as any[];
+
+  // Hauptbilder: bevorzugt zugewiesene Shop-Bilder, sonst Produkt-Ansichtsbilder.
+  const assignedImages = db.prepare(`
+    SELECT spi.shop_product_assignment_id, cpf.file_url, cpf.thumbnail_url
+    FROM shop_product_images spi
+    JOIN customer_product_files cpf ON spi.customer_product_file_id = cpf.id
+    WHERE cpf.type = 'view' AND spi.shop_product_assignment_id IN (${placeholders})
+    ORDER BY spi.sort_order ASC, spi.created_at ASC
+  `).all(...assignmentIds) as any[];
+
+  const assignmentHasImage = new Set(assignedImages.map((img: any) => img.shop_product_assignment_id));
+  const productIdsNeedingFallback = products
+    .filter((p) => !assignmentHasImage.has(p.assignment_id))
+    .map((p) => p.product_id);
+
+  let fallbackImages: any[] = [];
+  if (productIdsNeedingFallback.length > 0) {
+    const productPlaceholders = productIdsNeedingFallback.map(() => '?').join(',');
+    fallbackImages = db.prepare(`
+      SELECT product_id, file_url, thumbnail_url
+      FROM customer_product_files
+      WHERE product_id IN (${productPlaceholders}) AND type = 'view'
+      ORDER BY created_at ASC
+    `).all(...productIdsNeedingFallback) as any[];
+  }
+
+  const imageFor = (p: any): string => {
+    const assigned = assignedImages.find((img: any) => img.shop_product_assignment_id === p.assignment_id);
+    if (assigned) return assigned.thumbnail_url || assigned.file_url || '';
+    const fallback = fallbackImages.find((img: any) => img.product_id === p.product_id);
+    return fallback ? (fallback.thumbnail_url || fallback.file_url || '') : '';
+  };
+
+  // Produkte je Kategorie gruppieren (Primär- + Zusatzkategorien).
+  const byCategory = new Map<string, any[]>();
+  const push = (categoryId: string | null | undefined, product: any) => {
+    if (!categoryId) return;
+    const list = byCategory.get(categoryId) || [];
+    list.push(product);
+    byCategory.set(categoryId, list);
+  };
+  for (const p of products) {
+    const item = {
+      id: p.product_id,
+      name: p.name || '',
+      image: imageFor(p),
+      price: Number(p.price) || 0,
+      available: !(Number(p.stock_enabled) === 1 && (Number(p.stock_quantity) || 0) <= 0),
+      description: p.description || '',
+      _sort_order: Number(p.sort_order) || 0,
+      _created_at: p.created_at || '',
+    };
+    push(p.category_id, item);
+    for (const m of mappings) {
+      if (m.shop_product_assignment_id === p.assignment_id) push(m.category_id, item);
+    }
+  }
+
+  const compare = (a: any, b: any): number => {
+    let result = 0;
+    if (config.sort === 'price_asc') result = a.price - b.price;
+    else if (config.sort === 'price_desc') result = b.price - a.price;
+    else if (config.sort === 'newest') result = String(b._created_at).localeCompare(String(a._created_at));
+    else if (config.sort === 'oldest') result = String(a._created_at).localeCompare(String(b._created_at));
+    if (result === 0) result = a._sort_order - b._sort_order;
+    if (result === 0) result = String(a.id).localeCompare(String(b.id));
+    return result;
+  };
+
+  categories.forEach((category) => {
+    // Passwortgeschützte Kategorie ohne gültigen Zugriff: keine Produkte ausliefern.
+    if (protectedCategoryIds.has(category.id)) {
+      category.featured_products = [];
+      return;
+    }
+    let list = (byCategory.get(category.id) || []).slice();
+    if (config.available_only) list = list.filter((p) => p.available);
+    list.sort(compare);
+    category.featured_products = list.slice(0, config.limit);
+  });
+}
 
 // 🔧 Helper: Normalisiert hero_images (Backward-Compat für alte String-Arrays)
 // Altes Format: ["url1", "url2"] → Neues Format: [{url, link_type, link_target, sort_order}, ...]
@@ -140,17 +266,32 @@ router.get('/:id/categories', (req, res) => {
 
     const access = categoryAccessFromRequest(req);
     const categories = db.prepare('SELECT * FROM shop_categories WHERE shop_id = ? ORDER BY sort_order ASC').all(shopId) as any[];
-    res.json({
-      success: true,
-      data: categories.map(category => {
-        const { password_hash, ...safeCategory } = category;
-        return {
-          ...safeCategory,
-          is_password_protected: Boolean(password_hash),
-          access_granted: !password_hash || hasCategoryAccess(category.id, access)
-        };
-      })
+
+    const data = categories.map(category => {
+      const { password_hash, ...safeCategory } = category;
+      return {
+        ...safeCategory,
+        is_password_protected: Boolean(password_hash),
+        access_granted: !password_hash || hasCategoryAccess(category.id, access)
+      };
     });
+
+    // Optionale Produktdaten pro Kategorie – nur wenn das Custom Design das Feature
+    // aktiviert hat UND aktuell aktiv ist. Sonst bleibt die Antwort unverändert.
+    const shopFeatureRow = db.prepare('SELECT custom_template_enabled, custom_template_features FROM shops WHERE id = ?').get(shopId) as any;
+    if (shopFeatureRow && Number(shopFeatureRow.custom_template_enabled) === 1) {
+      const featuredConfig = readCategoryFeaturedConfig(shopFeatureRow);
+      if (featuredConfig) {
+        const protectedCategoryIds = new Set(
+          categories
+            .filter(c => c.password_hash && !hasCategoryAccess(c.id, access))
+            .map(c => c.id)
+        );
+        attachFeaturedProducts(shopId, data, featuredConfig, protectedCategoryIds);
+      }
+    }
+
+    res.json({ success: true, data });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

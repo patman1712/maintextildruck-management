@@ -17,6 +17,9 @@ import { createPortal } from 'react-dom';
  *   {{shop_name}}                     einfacher Wert (HTML-escaped)
  *   {{{welcome_text}}}                Roh-Wert (HTML erlaubt)
  *   {{#products}}...{{/products}}     Schleife über eine Liste
+ *   {{#categories}}{{#featured_products}}...{{/featured_products}}{{/categories}}
+ *                                     verschachtelte Schleifen (Kategorien → Produkte)
+ *   {{^featured_products}}...{{/featured_products}}  Bedingung für leere Liste
  *   {{content}}                       Standard-Inhalt der Seite
  *   {{widget:products}}               Fertiges Widget (Produktraster)
  */

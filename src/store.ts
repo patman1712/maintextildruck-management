@@ -234,6 +234,8 @@ export interface ShopCategory {
   parent_id?: string | null;
   is_password_protected?: boolean;
   access_granted?: boolean;
+  /** Optionale Produkte der Kategorie (nur bei aktiviertem Custom-Design-Feature). */
+  featured_products?: any[];
   children?: ShopCategory[]; // For UI tree structure
 }
 

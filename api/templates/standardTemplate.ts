@@ -524,6 +524,18 @@ export const STANDARD_INVOICE_DESIGN = `{
 }
 `;
 
+export const STANDARD_TEMPLATE_MANIFEST = `{
+  "features": {
+    "category_featured_products": {
+      "enabled": false,
+      "limit": 3,
+      "sort": "price_desc",
+      "available_only": true
+    }
+  }
+}
+`;
+
 export const STANDARD_TEMPLATE_README = `Standard-Vorlage für ein Custom-Design-Template
 ===============================================
 Inhalt:
@@ -537,6 +549,7 @@ Inhalt:
   email-order-items.html  -> OPTIONAL: Artikelübersicht ({{order_items_html}})
   email-order-totals.html -> OPTIONAL: Summenübersicht ({{order_totals_html}})
   invoice.json        -> Design-Daten für die Rechnung (Logo, Farben, Schriften, Texte)
+  manifest.json        -> OPTIONAL: Feature-Konfiguration dieses Designs (siehe unten)
   README.txt          -> diese Datei
 
 Vorgehen:
@@ -569,7 +582,7 @@ Globale Werte:
   {{social_instagram}} {{social_tiktok}} {{social_whatsapp}}
 
 Listen:
-  {{#categories}} -> {{name}} {{url}}
+  {{#categories}} -> {{name}} {{url}}  (optional zusätzlich {{#featured_products}}, siehe Feature)
   {{#products}}   -> {{name}} {{price}} {{url}} {{image}} {{product_number}}
   {{#cart_items}} -> {{name}} {{price}} {{quantity}} {{image}} {{size}} {{color}}
 
@@ -671,9 +684,94 @@ Rechnung (invoice.json):
     footer_note         Hinweis unter dem Gesamtbetrag
     footer_website      Webseite in der Fußzeile
 
+Feature-Konfiguration (manifest.json) – OPTIONAL:
+  Über eine "manifest.json" im Wurzelverzeichnis des ZIPs können einzelne
+  Custom Designs optionale Zusatzfunktionen aktivieren. Fehlt die Datei oder das
+  Feature, ist es deaktiviert und der Shop verhält sich unverändert.
+
+  Aufbau:
+    {
+      "features": {
+        "category_featured_products": {
+          "enabled": true,
+          "limit": 3,
+          "sort": "price_desc",
+          "available_only": true
+        }
+      }
+    }
+
+  category_featured_products – Produkte je Kategorie im Template:
+    enabled         true/false. Nur bei true werden die Daten bereitgestellt.
+    limit           Maximale Produkte pro Kategorie (1–12; Standard 3).
+    sort            price_desc | price_asc | newest | oldest
+    available_only  true = ausverkaufte/nicht bestellbare Produkte ausblenden.
+
+  Ist das Feature aktiv, enthält jede Kategorie in {{#categories}} zusätzlich
+  die Liste {{#featured_products}} mit den Produkten dieser Kategorie. Die Daten
+  stehen auf ALLEN Custom-Design-Seiten zur Verfügung (Startseite, Kategorie,
+  Produkt, Warenkorb, Kasse, Inhaltsseiten), da sie aus dem Layout-Kontext stammen.
+
+  Variablen innerhalb {{#featured_products}}:
+    {{id}}              Produkt-ID (für {{url}} bzw. eigene Links)
+    {{name}}            Produktname
+    {{image}}           Hauptproduktbild (Pfad oder URL)
+    {{price}}           formatierter Verkaufspreis inkl. Währung (z.B. "1.234,56 €")
+    {{price_raw}}       numerischer Preis (z.B. 1234.56) – zum Rechnen/Sortieren
+    {{url}}             Link zur Produktdetailseite
+    {{available}}       true/false (Verfügbarkeit)
+    {{description}}     Kurzbeschreibung (falls vorhanden)
+    {{original_price}}  ursprünglicher Preis (falls vorhanden, sonst leer)
+    {{has_discount}}    true/false (Rabatt vorhanden)
+
+  Hinweis: Bitte das Währungssymbol NICHT zusätzlich schreiben, da es in
+  {{price}} bereits enthalten ist ({{price}} € würde "€" doppelt ausgeben).
+
+Beispiel – dynamisches Kategorie-Mega-Menü (nur mit aktiviertem Feature):
+  <style>
+    .mm { position: relative; }
+    .mm-panel { display: none; position: absolute; top: 100%; left: 0; z-index: 50;
+                background: #fff; padding: 20px; display: none; gap: 16px; }
+    .mm:hover .mm-panel { display: flex; }
+    .mm-product { width: 200px; text-decoration: none; color: inherit; }
+    .mm-product img { width: 100%; height: auto; display: block; }
+  </style>
+
+  <nav>
+    {{#categories}}
+      <div class="mm">
+        <a href="{{url}}" class="category-link">{{name}}</a>
+        <div class="mm-panel">
+          <div class="mm-header">
+            <h3>{{name}}</h3>
+            <a href="{{url}}">Alle ansehen ↗</a>
+          </div>
+          {{#featured_products}}
+            <a href="{{url}}" class="mm-product">
+              <img src="{{image}}" alt="{{name}}">
+              <strong>{{name}}</strong>
+              <span>{{price}}</span>
+            </a>
+          {{/featured_products}}
+          {{^featured_products}}
+            <p>Keine Produkte in dieser Kategorie.</p>
+          {{/featured_products}}
+        </div>
+      </div>
+    {{/categories}}
+  </nav>
+
+  In der äußeren Schleife beziehen sich {{name}}/{{url}} auf die Kategorie,
+  in der inneren Schleife auf das jeweilige Produkt. Verschachtelte Schleifen
+  dieser Art werden unterstützt.
+
 Wichtig:
   - {{content}} in cart/checkout/product MUSS erhalten bleiben, sonst funktionieren
     Warenkorb, Bestellung und Zahlung nicht.
+  - Native Shop-Aktionen (Attribut data-shop-action) bleiben unverändert nutzbar:
+    open-cart, close-cart, open-search, logout.
+  - Abwärtskompatibel: Ohne manifest.json bzw. ohne aktiviertes Feature verhält
+    sich das Design exakt wie bisher (keine zusätzlichen Daten/Abfragen).
   - JavaScript wird NICHT ausgeführt. Bitte kein JS verwenden.
   - Bilder/Fonts im ZIP werden automatisch unter /shop-assets/... ausgeliefert.
     Relative Pfade wie "assets/bild.png" funktionieren direkt.

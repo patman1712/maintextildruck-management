@@ -255,6 +255,7 @@ const ShopDashboard: React.FC = () => {
         const partialKeys: string[] = data.data.emailPartialKeys || [];
         if (partialKeys.length) extras.push(`${partialKeys.length} Mail-Baustein(e)`);
         if (data.data.hasInvoiceDesign) extras.push('Rechnungs-Design');
+        if (data.data.hasFeatures) extras.push('Feature-Konfiguration');
         const warnings: string[] = data.data.warnings || [];
         setTemplateMsg(
           `Paket hochgeladen ✓ (${data.data.files?.length || 0} Dateien${skipped ? `, ${skipped} übersprungen` : ''}${extras.length ? ` · ${extras.join(' + ')} übernommen` : ''})` +

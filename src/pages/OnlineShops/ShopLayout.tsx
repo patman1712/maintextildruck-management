@@ -7,6 +7,34 @@ import { useShopStore } from '../../shopStore';
 import { parseTemplate, ShopTemplate, buildBaseContext } from './template/templateEngine';
 import { categoryAccessHeaders } from './categoryAccess';
 
+/** Formatiert einen Preis inkl. Währung (z. B. "1.234,56 €"). */
+const formatPriceEuro = (value: unknown): string =>
+  new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(Number(value) || 0);
+
+/**
+ * Wandelt die serverseitigen Kategorie-Produkte (nur bei aktiviertem
+ * Custom-Design-Feature vorhanden) in Template-Variablen um.
+ * Ohne Feature bleibt die Liste leer – das Design verhält sich unverändert.
+ */
+const mapFeaturedProducts = (raw: unknown, shopBaseUrl: string): any[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((p: any) => {
+    const priceRaw = Number(p?.price) || 0;
+    return {
+      id: p?.id ?? '',
+      name: p?.name || '',
+      image: p?.image || '',
+      price: formatPriceEuro(priceRaw),
+      price_raw: priceRaw,
+      url: p?.id ? `${shopBaseUrl}/product/${p.id}` : '',
+      available: p?.available !== false,
+      description: p?.description || '',
+      original_price: p?.original_price ? formatPriceEuro(p.original_price) : '',
+      has_discount: !!p?.has_discount,
+    };
+  });
+};
+
 const ShopLayout: React.FC = () => {
   const { shopId } = useParams<{ shopId: string }>();
   const location = useLocation();
@@ -206,7 +234,14 @@ const ShopLayout: React.FC = () => {
     () => categories
       .filter(c => !c.parent_id)
       .sort((a, b) => a.sort_order - b.sort_order)
-      .map(c => ({ name: c.name, url: `${shopBaseUrl}/category/${c.slug}`, id: c.id, slug: c.slug })),
+      .map(c => ({
+        name: c.name,
+        url: `${shopBaseUrl}/category/${c.slug}`,
+        id: c.id,
+        slug: c.slug,
+        // Optionale Produkte der Kategorie (nur bei aktiviertem Custom-Design-Feature).
+        featured_products: mapFeaturedProducts(c.featured_products, shopBaseUrl),
+      })),
     [categories, shopBaseUrl]
   );
 

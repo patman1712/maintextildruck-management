@@ -1208,6 +1208,12 @@ try {
     console.log('Migrating database: Adding custom_email_partials to shops table');
     db.exec('ALTER TABLE shops ADD COLUMN custom_email_partials TEXT');
   }
+  // Optionale Feature-Konfiguration eines Custom Designs (manifest.json aus dem ZIP,
+  // z. B. { "features": { "category_featured_products": { ... } } }).
+  if (!shopColsTemplate.some(col => col.name === 'custom_template_features')) {
+    console.log('Migrating database: Adding custom_template_features to shops table');
+    db.exec('ALTER TABLE shops ADD COLUMN custom_template_features TEXT');
+  }
 
   // Migration for Customer Numbers
   try {
