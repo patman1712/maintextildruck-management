@@ -24,6 +24,7 @@ import {
   STANDARD_EMAIL_PROGRESS,
   STANDARD_EMAIL_ORDER_ITEMS,
   STANDARD_EMAIL_ORDER_TOTALS,
+  STANDARD_EMAIL_TEXTS,
   STANDARD_INVOICE_DESIGN
 } from '../templates/standardTemplate.js';
 import { MAIL_PARTIAL_FILES, MAIL_PARTIAL_NAMES, MAIL_TYPES, type MailPartialName, type MailType } from '../services/emailTemplates.js';
@@ -316,8 +317,27 @@ router.post('/:shopId/template/zip', (req, res, next) => {
     }
     const partialsJson = Object.keys(partials).length ? JSON.stringify(partials) : null;
 
-    // Validierung: verweist invoice.json auf Dateien, die im Paket fehlen?
+    // Sammelt Hinweise, ohne das gesamte Paket abzulehnen.
     const warnings: string[] = [];
+
+    // Optionale, individuelle Mailtexte je Mailtyp (email-texts.json). Erlaubt
+    // pro Design eigene Texte (z. B. Du-Ansprache, Game-Worn-Hinweise), ohne
+    // andere Shops zu verändern. Nur gültiges JSON wird übernommen.
+    let emailTextsJson: string | null = null;
+    const emailTextsName = findFile((n) => n.toLowerCase() === 'email-texts.json');
+    if (emailTextsName) {
+      try {
+        const raw = fs.readFileSync(path.join(targetDir, emailTextsName), 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          emailTextsJson = JSON.stringify(parsed);
+        } else {
+          warnings.push('email-texts.json: Die Datei muss ein JSON-Objekt enthalten und wird ignoriert.');
+        }
+      } catch {
+        warnings.push('email-texts.json: Die Datei enthält kein gültiges JSON und wird ignoriert.');
+      }
+    }
 
     // Optionale Feature-Konfiguration (manifest.json im Wurzelverzeichnis).
     // Fehlt die Datei, gilt das Feature als deaktiviert (bestehende Designs bleiben unverändert).
@@ -364,10 +384,11 @@ router.post('/:shopId/template/zip', (req, res, next) => {
       SET custom_template_html = ?,
           custom_email_html = COALESCE(?, custom_email_html),
           custom_email_partials = COALESCE(?, custom_email_partials),
+          custom_email_texts = COALESCE(?, custom_email_texts),
           custom_invoice_design = COALESCE(?, custom_invoice_design),
           custom_template_features = ?
       WHERE id = ?
-    `).run(html, emailHtml, partialsJson, invoiceDesign, featuresJson, shopId);
+    `).run(html, emailHtml, partialsJson, emailTextsJson, invoiceDesign, featuresJson, shopId);
 
     res.json({
       success: true,
@@ -377,9 +398,11 @@ router.post('/:shopId/template/zip', (req, res, next) => {
         emailHtml: emailHtml || '',
         emailPartials: partials,
         emailPartialKeys: Object.keys(partials),
+        emailTexts: emailTextsJson || '',
         invoiceDesign: invoiceDesign || '',
         hasEmailTemplate: !!emailHtml,
         hasEmailPartials: Object.keys(partials).length > 0,
+        hasEmailTexts: !!emailTextsJson,
         hasInvoiceDesign: !!invoiceDesign,
         features: featuresJson ? JSON.parse(featuresJson) : {},
         hasFeatures: !!featuresJson,
@@ -400,7 +423,7 @@ router.delete('/:shopId/template/zip', (req, res) => {
     const { shopId } = req.params;
     fs.removeSync(path.join(SHOP_TEMPLATES_DIR, shopId));
     // E-Mail-Vorlagen (Rahmen + Teilvorlagen), Rechnungs-Design und Feature-Konfiguration stammen aus dem Paket -> ebenfalls zurücksetzen
-    db.prepare('UPDATE shops SET custom_email_html = NULL, custom_email_partials = NULL, custom_invoice_design = NULL, custom_template_features = NULL WHERE id = ?').run(shopId);
+    db.prepare('UPDATE shops SET custom_email_html = NULL, custom_email_partials = NULL, custom_email_texts = NULL, custom_invoice_design = NULL, custom_template_features = NULL WHERE id = ?').run(shopId);
     res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -427,6 +450,7 @@ router.get('/:shopId/template/standard.zip', (req, res) => {
     zip.addFile(MAIL_PARTIAL_FILES.progress, Buffer.from(STANDARD_EMAIL_PROGRESS, 'utf8'));
     zip.addFile(MAIL_PARTIAL_FILES.order_items, Buffer.from(STANDARD_EMAIL_ORDER_ITEMS, 'utf8'));
     zip.addFile(MAIL_PARTIAL_FILES.order_totals, Buffer.from(STANDARD_EMAIL_ORDER_TOTALS, 'utf8'));
+    zip.addFile('email-texts.json', Buffer.from(STANDARD_EMAIL_TEXTS, 'utf8'));
     zip.addFile('invoice.json', Buffer.from(STANDARD_INVOICE_DESIGN, 'utf8'));
     // Optionale Feature-Konfiguration (im Standard deaktiviert) als dokumentiertes Beispiel
     zip.addFile('manifest.json', Buffer.from(STANDARD_TEMPLATE_MANIFEST, 'utf8'));

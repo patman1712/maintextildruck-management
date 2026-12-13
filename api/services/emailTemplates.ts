@@ -34,6 +34,13 @@ export const formatEur = (n: number): string => `${(Number(n) || 0).toFixed(2).r
 const stripScripts = (html: string): string =>
     String(html || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
 
+// HTML-Kommentare werden vor dem Rendern entfernt. Sie werden in Mail-Clients
+// ohnehin nicht angezeigt, können aber Mustache-Marker (z. B. {{#items}}) aus
+// Dokumentations-Beispielen enthalten, die der Renderer sonst als echte
+// Direktiven auswerten würde (Textdopplung, sichtbare Platzhalter).
+const stripComments = (html: string): string =>
+    String(html || '').replace(/<!--[\s\S]*?-->/g, '');
+
 // ============================================================
 // Vorlagen-Renderer (bewusst kleine, sichere Mustache-Teilmenge)
 // ============================================================
@@ -77,7 +84,7 @@ export const renderMailTemplate = (
     const base = opts.assetBase || '';
     const rawKeys = new Set(opts.rawKeys || []);
     const ctx: Record<string, any> = { ...(context || {}) };
-    let html = stripScripts(String(templateHtml || ''));
+    let html = stripComments(stripScripts(String(templateHtml || '')));
 
     const renderInto = (tpl: string, scope: Record<string, any>): string => {
         let out = tpl;
@@ -148,6 +155,10 @@ export type MailType =
     | 'pickup_confirmation'
     | 'pickup_ready'
     | 'payment_reminder'
+    | 'payment_confirmation'
+    | 'order_completed'
+    | 'order_cancelled'
+    | 'order_refunded'
     | 'shop_notification'
     | 'contact';
 
@@ -206,6 +217,34 @@ export const MAIL_TYPES: MailTypeInfo[] = [
         note: 'Bitte überweisen Sie den offenen Betrag unter Angabe der Bestellnummer im Verwendungszweck.'
     },
     {
+        key: 'payment_confirmation',
+        label: 'Zahlungsbestätigung',
+        title: 'Ihre Zahlung ist bei uns eingegangen',
+        intro: 'Vielen Dank! Wir haben Ihre Zahlung erhalten und bearbeiten Ihre Bestellung.',
+        note: ''
+    },
+    {
+        key: 'order_completed',
+        label: 'Bestellabschluss',
+        title: 'Ihre Bestellung ist abgeschlossen',
+        intro: 'Ihre Bestellung ist vollständig abgeschlossen. Vielen Dank für Ihr Vertrauen!',
+        note: ''
+    },
+    {
+        key: 'order_cancelled',
+        label: 'Stornierungsbestätigung',
+        title: 'Ihre Bestellung wurde storniert',
+        intro: 'Ihre Bestellung wurde storniert. Ein bereits gezahlter Betrag wird – sofern zutreffend – erstattet.',
+        note: 'Bei Fragen zu dieser Stornierung stehen wir Ihnen gerne zur Verfügung.'
+    },
+    {
+        key: 'order_refunded',
+        label: 'Rückerstattungsbestätigung',
+        title: 'Ihre Rückerstattung wurde veranlasst',
+        intro: 'Der Betrag wurde an Sie erstattet. Je nach Zahlungsart kann die Gutschrift einige Werktage dauern.',
+        note: 'Der erstattete Betrag bezieht sich auf die tatsächlich erfolgte Rückzahlung.'
+    },
+    {
         key: 'shop_notification',
         label: 'Bestellung (Betreiber-Benachrichtigung)',
         title: 'Neue Bestellung eingegangen',
@@ -230,6 +269,72 @@ export const getMailTypeInfo = (mailType: string | undefined | null): MailTypeIn
     MAIL_TYPE_MAP[String(mailType || '')] || MAIL_TYPE_MAP['order_confirmation'];
 
 export const mailTypeLabel = (mailType: string | undefined | null): string => getMailTypeInfo(mailType).label;
+
+// ============================================================
+// Individuelle Mailtexte pro Custom Design (shops.custom_email_texts)
+// ============================================================
+// Über eine optionale "email-texts.json" im Design-ZIP kann jedes Design
+// eigene Texte je Mailtyp hinterlegen (z. B. Du-Ansprache, Game-Worn-Hinweise,
+// Ersatz des "Produktionsstart"-Textes). Fehlt die Datei/der Eintrag, greift
+// exakt der neutrale Standard – andere Shops bleiben unverändert.
+export interface ShopMailTextOverride {
+    title?: string;
+    intro?: string;
+    note?: string;
+}
+
+export interface ShopMailLabels {
+    /** Beschriftung des Buttons „Meine Bestellung ansehen" */
+    order_button?: string;
+    /** Beschriftung des Tracking-Buttons (Versandbestätigung) */
+    tracking_button?: string;
+    /** Bereichsüberschrift der Artikelliste */
+    items?: string;
+    /** Bereichsüberschrift der Fortschrittsanzeige */
+    progress?: string;
+    /** Bereichsüberschrift der Summenübersicht */
+    totals?: string;
+}
+
+export interface ShopEmailTexts {
+    mails?: Partial<Record<MailType, ShopMailTextOverride>>;
+    labels?: ShopMailLabels;
+}
+
+const EMPTY_TEXTS: ShopEmailTexts = {};
+
+export const getShopEmailTexts = (shopId: string | null | undefined): ShopEmailTexts => {
+    if (!shopId) return EMPTY_TEXTS;
+    try {
+        const row = db.prepare('SELECT custom_email_texts FROM shops WHERE id = ?').get(shopId) as any;
+        const raw = row?.custom_email_texts;
+        if (!raw) return EMPTY_TEXTS;
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!parsed || typeof parsed !== 'object') return EMPTY_TEXTS;
+        return {
+            mails: parsed.mails && typeof parsed.mails === 'object' ? parsed.mails : undefined,
+            labels: parsed.labels && typeof parsed.labels === 'object' ? parsed.labels : undefined
+        };
+    } catch {
+        return EMPTY_TEXTS;
+    }
+};
+
+export const getShopEmailLabels = (shopId: string | null | undefined): ShopMailLabels =>
+    getShopEmailTexts(shopId).labels || {};
+
+/** Mailtyp-Info inkl. der pro Design hinterlegten Textüberschreibungen. */
+export const resolveMailTypeInfo = (shopId: string | null | undefined, mailType: string | undefined | null): MailTypeInfo => {
+    const base = getMailTypeInfo(mailType);
+    const override = getShopEmailTexts(shopId).mails?.[base.key];
+    if (!override) return base;
+    return {
+        ...base,
+        title: typeof override.title === 'string' && override.title.trim() ? override.title : base.title,
+        intro: typeof override.intro === 'string' && override.intro.trim() ? override.intro : base.intro,
+        note: typeof override.note === 'string' ? override.note : base.note
+    };
+};
 
 // ============================================================
 // Teilvorlagen (pro Shop) – Ablage in shops.custom_email_partials (JSON)
@@ -423,6 +528,8 @@ export interface MailDataInput {
     items: any[];
     mailType: MailType;
     vars: Record<string, any>;
+    /** Wurde für diese Mail tatsächlich eine Rechnung als PDF angehängt? */
+    hasInvoice?: boolean;
 }
 
 const formatDate = (value: any): string => {
@@ -432,10 +539,95 @@ const formatDate = (value: any): string => {
     return d.toLocaleDateString('de-DE');
 };
 
-export const buildMailData = ({ order, items, mailType, vars }: MailDataInput): Record<string, any> => {
+// Öffentliche Basis-URL des Shops (eigene Domain oder /shop/<slug> auf dem Manager).
+const buildShopBaseUrl = (shopId: string | null | undefined): string => {
+    const base = getPublicBaseUrl();
+    if (!shopId) return base;
+    try {
+        const shop = db.prepare('SELECT domain_slug, custom_domain FROM shops WHERE id = ?').get(shopId) as any;
+        const custom = String(shop?.custom_domain || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+        if (custom) return `https://${custom}`;
+        const slug = String(shop?.domain_slug || '').trim() || shopId;
+        return `${base}/shop/${slug}`;
+    } catch {
+        return base;
+    }
+};
+
+// Öffentlicher Bestell-Link (nicht erratbares Token) – führt auf die Bestelldetailseite.
+export const buildOrderDetailUrl = (order: any): string => {
+    const token = String(order?.success_token || '').trim();
+    if (!token) return '';
+    return `${buildShopBaseUrl(order?.shop_id)}/order-success/${token}`;
+};
+
+// Bankverbindung für Vorkasse (Priorität: Shop > Global).
+const resolveMailBankDetails = (shopId: string | null | undefined): { name: string; iban: string; bic: string } => {
+    const global = db.prepare("SELECT bank_name, bank_iban, bank_bic FROM global_shop_content WHERE id = 'main'").get() as any;
+    const bank = { name: global?.bank_name || '', iban: global?.bank_iban || '', bic: global?.bank_bic || '' };
+    if (shopId) {
+        try {
+            const s = db.prepare('SELECT bank_name, bank_iban, bank_bic FROM shop_shipping_config WHERE shop_id = ?').get(shopId) as any;
+            if (s?.bank_name) bank.name = s.bank_name;
+            if (s?.bank_iban) bank.iban = s.bank_iban;
+            if (s?.bank_bic) bank.bic = s.bic || s.bank_bic;
+        } catch {
+            // Altes Schema ohne Bank-Spalten: globale Werte bleiben erhalten.
+        }
+    }
+    return bank;
+};
+
+const isVorkasseMethod = (method: string): boolean => {
+    const m = String(method || '').toLowerCase();
+    return m.includes('vorkass') || m.includes('überweis') || m.includes('uberweis')
+        || m.includes('bank') || m === 'advance' || m === 'bank_transfer';
+};
+
+/** Fertiger Button „Meine Bestellung ansehen" (E-Mail-kompatibel, Inline-CSS). */
+export const buildOrderButtonHtml = (label: string, url: string, color: string): string => {
+    if (!url) return '';
+    return `<div style="margin:20px 0;">
+      <a href="${escapeHtml(url)}" style="display:inline-block; padding:14px 24px; background:${escapeHtml(color || '#111111')}; color:#ffffff; text-decoration:none; font-weight:800; font-size:15px; border-radius:8px;">${escapeHtml(label)}</a>
+    </div>`;
+};
+
+/** Fertiger Tracking-Button (nur bei gültiger URL). */
+export const buildTrackingButtonHtml = (label: string, url: string, color: string): string => {
+    if (!url) return '';
+    return `<div style="margin:14px 0;">
+      <a href="${escapeHtml(url)}" style="display:inline-block; padding:12px 20px; background:${escapeHtml(color || '#111111')}; color:#ffffff; text-decoration:none; font-weight:700; font-size:14px; border-radius:8px;">${escapeHtml(label)}</a>
+    </div>`;
+};
+
+/** Fertige Vorkasse-Box (Bankverbindung, offener Betrag, Verwendungszweck). */
+export const buildBankDetailsHtml = (data: {
+    bank_name?: string;
+    bank_iban?: string;
+    bank_bic?: string;
+    amount_due_formatted?: string;
+    purpose?: string;
+    accent?: string;
+}): string => {
+    const rows: string[] = [];
+    if (data.bank_name) rows.push(`<tr><td style="padding:2px 0; color:#626262;">Empfänger</td><td style="padding:2px 0; text-align:right; font-weight:700;">${escapeHtml(data.bank_name)}</td></tr>`);
+    if (data.bank_iban) rows.push(`<tr><td style="padding:2px 0; color:#626262;">IBAN</td><td style="padding:2px 0; text-align:right; font-weight:700;">${escapeHtml(data.bank_iban)}</td></tr>`);
+    if (data.bank_bic) rows.push(`<tr><td style="padding:2px 0; color:#626262;">BIC</td><td style="padding:2px 0; text-align:right; font-weight:700;">${escapeHtml(data.bank_bic)}</td></tr>`);
+    if (data.amount_due_formatted) rows.push(`<tr><td style="padding:2px 0; color:#626262;">Offener Betrag</td><td style="padding:2px 0; text-align:right; font-weight:800;">${escapeHtml(data.amount_due_formatted)}</td></tr>`);
+    if (data.purpose) rows.push(`<tr><td style="padding:2px 0; color:#626262;">Verwendungszweck</td><td style="padding:2px 0; text-align:right; font-weight:700;">${escapeHtml(data.purpose)}</td></tr>`);
+    if (!rows.length) return '';
+    return `<div style="border:1px solid #deded9; border-left:4px solid ${escapeHtml(data.accent || '#f45116')}; border-radius:8px; padding:14px 16px; margin:18px 0; background:#fafaf8;">
+      <div style="font-size:11px; font-weight:800; letter-spacing:1px; text-transform:uppercase; color:#626262; margin-bottom:8px;">Zahlung per Vorkasse</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; font-size:14px;">${rows.join('')}</table>
+    </div>`;
+};
+
+export const buildMailData = ({ order, items, mailType, vars, hasInvoice }: MailDataInput): Record<string, any> => {
     const resolved = withResolvedItemImages(items, order?.shop_id);
     const progress = buildProgressData(order);
-    const typeInfo = getMailTypeInfo(mailType);
+    const baseTypeInfo = getMailTypeInfo(mailType);
+    const typeInfo = resolveMailTypeInfo(order?.shop_id, mailType);
+    const labels = getShopEmailLabels(order?.shop_id);
 
     const list = resolved.map((it: any) => {
         const qty = Number(it.quantity) || 0;
@@ -468,6 +660,40 @@ export const buildMailData = ({ order, items, mailType, vars }: MailDataInput): 
     const discountAmount = Number(order?.discount_amount) || 0;
     const totalAmount = Number(order?.total_amount) || 0;
     const trackingNumber = String(order?.tracking_number || '').trim();
+    const trackingUrl = trackingNumber
+        ? `https://www.dhl.de/de/privatkunden/dhl-sendungsverfolgung.html?piececode=${encodeURIComponent(trackingNumber)}`
+        : '';
+
+    const orderUrl = buildOrderDetailUrl(order);
+    const accent = String(vars?.secondary_color || vars?.primary_color || '#111111');
+    const orderButtonLabel = labels.order_button || 'Meine Bestellung ansehen';
+    const trackingButtonLabel = labels.tracking_button || 'Sendung verfolgen';
+
+    // Vorkasse: tatsächlich hinterlegte Bankverbindung, offener Betrag, Verwendungszweck.
+    const isVorkasse = isVorkasseMethod(order?.payment_method);
+    const paid = progress.is_paid;
+    const bank = resolveMailBankDetails(order?.shop_id);
+    const purpose = String(order?.invoice_number || order?.order_number || '');
+    const hasBankDetails = isVorkasse && !paid && !!(bank.iban || bank.name);
+    const amountDue = totalAmount;
+
+    const orderButtonHtml = buildOrderButtonHtml(orderButtonLabel, orderUrl, accent);
+    const trackingButtonHtml = trackingUrl ? buildTrackingButtonHtml(trackingButtonLabel, trackingUrl, accent) : '';
+    const bankDetailsHtml = hasBankDetails ? buildBankDetailsHtml({
+        bank_name: bank.name,
+        bank_iban: bank.iban,
+        bank_bic: bank.bic,
+        amount_due_formatted: formatEur(amountDue),
+        purpose,
+        accent
+    }) : '';
+
+    // Rechnungs-Hinweis nur, wenn tatsächlich eine Rechnung angehängt ist. Der
+    // Standard-Hinweis wird entfernt, sofern das Design keinen eigenen Text vorgibt.
+    let note = typeInfo.note;
+    if (!hasInvoice && note === baseTypeInfo.note && /rechnung/i.test(note)) {
+        note = '';
+    }
 
     return {
         // Shop/Branding (aus vars)
@@ -475,6 +701,7 @@ export const buildMailData = ({ order, items, mailType, vars }: MailDataInput): 
         // Mail-Meta
         mail_type: mailType,
         mail_label: typeInfo.label,
+        is_shop_notification: mailType === 'shop_notification',
         year: vars.year || String(new Date().getFullYear()),
         // Kunde
         customer_name: order?.customer_name || '',
@@ -483,29 +710,56 @@ export const buildMailData = ({ order, items, mailType, vars }: MailDataInput): 
         customer_phone: order?.customer_phone || '',
         // Bestellung
         order_number: order?.order_number || order?.id || '',
+        order_invoice_number: order?.invoice_number || '',
         order_date: formatDate(order?.created_at),
         order_datetime: order?.created_at ? new Date(order.created_at).toLocaleString('de-DE') : '',
         status: String(order?.status || ''),
         status_label: progress.status_label,
         payment_method: order?.payment_method || order?.paymentMethod || '',
+        payment_method_label: isVorkasse ? 'Vorkasse (Überweisung)' : String(order?.payment_method || order?.paymentMethod || ''),
         payment_status: String(order?.payment_status || ''),
         payment_status_label: progress.payment_status_label,
         is_paid: progress.is_paid,
         is_payment_pending: progress.is_payment_pending,
         shipping_method: order?.shipping_method || '',
+        shipping_method_label: progress.is_pickup ? 'Abholung' : 'Versand (DHL)',
         is_pickup: progress.is_pickup,
         is_shipping: !progress.is_pickup,
         tracking_number: trackingNumber,
-        tracking_url: trackingNumber
-            ? `https://www.dhl.de/de/privatkunden/dhl-sendungsverfolgung.html?piececode=${encodeURIComponent(trackingNumber)}`
-            : '',
+        tracking_url: trackingUrl,
         has_tracking: !!trackingNumber,
         pickup_code: order?.pickup_code || '',
         pickup_compartment: order?.pickup_compartment || '',
         is_pickup_ready: String(order?.pickup_status || '').toLowerCase() === 'ready',
+        // Bestelldetailseite / Buttons
+        order_url: orderUrl,
+        has_order_url: !!orderUrl,
+        order_button_html: orderButtonHtml,
+        tracking_button_html: trackingButtonHtml,
+        has_tracking_button: !!trackingButtonHtml,
+        // Rechnung
+        invoice_attached: hasInvoice === true,
+        has_invoice: hasInvoice === true,
+        // Vorkasse / Bankverbindung
+        is_vorkasse: isVorkasse,
+        bank_name: bank.name,
+        bank_iban: bank.iban,
+        bank_bic: bank.bic,
+        has_bank_details: hasBankDetails,
+        bank_details_html: bankDetailsHtml,
+        amount_due: amountDue,
+        amount_due_formatted: formatEur(amountDue),
+        purpose,
         // Positionen
         items: list,
         item_count: list.length,
+        // Nur bei Mails mit tatsächlichem Bestellbezug true – steuert optionale
+        // Bestellbereiche in der Rahmenvorlage (Kontakt-Mails bleiben leer).
+        has_order_content: mailType !== 'contact' && list.length > 0,
+        // Bereichsüberschriften (pro Design konfigurierbar)
+        items_label: labels.items || 'Artikel',
+        progress_label: labels.progress || 'Bestellstatus',
+        totals_label: labels.totals || 'Summen',
         // Summen
         items_subtotal: itemsSubtotal,
         items_subtotal_formatted: formatEur(itemsSubtotal),
@@ -524,7 +778,7 @@ export const buildMailData = ({ order, items, mailType, vars }: MailDataInput): 
         message: {
             title: typeInfo.title,
             intro: typeInfo.intro,
-            note: typeInfo.note,
+            note,
             greeting: order?.customer_name || ''
         }
     };
@@ -666,6 +920,8 @@ export interface ComposeOrderMailParams {
     defaultMessageHtml: string;
     /** Welche Bereiche im Standard-Inhalt zusätzlich einsetzen (nur falls nicht über Vorlage/Frahm genutzt) */
     sections?: Array<{ key: 'items' | 'totals' | 'progress'; label?: string }>;
+    /** Ist eine Rechnung tatsächlich als Anhang dabei? Steuert den Rechnungs-Hinweis. */
+    hasInvoice?: boolean;
     /** Baut den vollständigen Standardrahmen (nur nötig, wenn keine email.html existiert). */
     buildStandard: (contentHtml: string) => string;
 }
@@ -681,14 +937,17 @@ export interface ComposeOrderMailResult {
 }
 
 export const composeOrderMail = (params: ComposeOrderMailParams): ComposeOrderMailResult => {
-    const { shopId, order, items, mailType, vars, defaultMessageHtml, sections = [], buildStandard } = params;
+    const { shopId, order, items, mailType, vars, defaultMessageHtml, sections = [], hasInvoice, buildStandard } = params;
     const assetBase = shopId ? `${getPublicBaseUrl()}/shop-assets/${shopId}/` : '';
     const renderOpts: RenderMailOptions = {
         assetBase,
-        rawKeys: ['order_items_html', 'order_totals_html', 'order_progress_html', 'logo_html', 'content']
+        rawKeys: [
+            'order_items_html', 'order_totals_html', 'order_progress_html', 'logo_html', 'content',
+            'order_button_html', 'tracking_button_html', 'bank_details_html'
+        ]
     };
 
-    const data = buildMailData({ order, items, mailType, vars });
+    const data = buildMailData({ order, items, mailType, vars, hasInvoice });
     const partials = getShopEmailPartials(shopId);
     const frame = getShopEmailFrame(shopId);
 
@@ -713,13 +972,21 @@ export const composeOrderMail = (params: ComposeOrderMailParams): ComposeOrderMa
         totals: orderTotalsHtml,
         progress: orderProgressHtml
     };
+    const sectionLabels: Record<string, string> = {
+        items: data.items_label,
+        totals: data.totals_label,
+        progress: data.progress_label
+    };
     let content = messageHtml;
     for (const section of sections) {
         const block = sectionContent[section.key];
         if (!block) continue;
         const key = section.key === 'items' ? 'order_items_html' : (section.key === 'totals' ? 'order_totals_html' : 'order_progress_html');
         if (templateUsesPlaceholder(frame, key) || templateUsesPlaceholder(partials.message, key)) continue;
-        if (section.key !== 'totals' && section.label) content += sectionTitle(section.label);
+        if (section.key !== 'totals') {
+            const label = section.label || sectionLabels[section.key];
+            if (label) content += sectionTitle(label);
+        }
         content += block;
     }
 

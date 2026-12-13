@@ -662,6 +662,24 @@ export const STANDARD_EMAIL_MESSAGE = `<!-- Nachrichtenbereich (email-message.ht
 `;
 
 // ============================================================
+// Optionale, individuelle Mailtexte je Mailtyp (email-texts.json)
+// ============================================================
+// Bleibt die Datei unverändert, gilt exakt der neutrale Standard (keine
+// Textänderung). Über "mails" lassen sich pro Mailtyp eigene Texte hinterlegen,
+// über "labels" Button- und Bereichsbeschriftungen setzen. Siehe README.txt.
+export const STANDARD_EMAIL_TEXTS = `{
+  "mails": {},
+  "labels": {
+    "order_button": "Meine Bestellung ansehen",
+    "tracking_button": "Sendung verfolgen",
+    "items": "Artikel",
+    "progress": "Bestellstatus",
+    "totals": "Summen"
+  }
+}
+`;
+
+// ============================================================
 // Beispiel: Rechnungs-Design für einen Shop
 // ============================================================
 // Wird als "invoice.json" ins ZIP gelegt. Alle Felder sind OPTIONAL –
@@ -738,6 +756,7 @@ Inhalt:
   email-progress.html -> OPTIONAL: Fortschrittsanzeige ({{order_progress_html}})
   email-order-items.html  -> OPTIONAL: Artikelübersicht ({{order_items_html}})
   email-order-totals.html -> OPTIONAL: Summenübersicht ({{order_totals_html}})
+  email-texts.json    -> OPTIONAL: individuelle Mailtexte je Mailtyp (siehe unten)
   invoice.json        -> Design-Daten für die Rechnung (Logo, Farben, Schriften, Texte)
   manifest.json        -> OPTIONAL: Feature-Konfiguration dieses Designs (siehe unten)
   README.txt          -> diese Datei
@@ -840,22 +859,35 @@ Kunden-Mails (email.html + optionale Teilvorlagen):
   Bitte nur E-Mail-kompatibles HTML mit Inline-CSS verwenden.
 
   Mailtypen (Feld {{mail_type}}, Label {{mail_label}}):
-    order_confirmation   Bestellbestätigung
-    production_started   Produktionsstart
-    shipment             Versand
-    pickup_confirmation  Abholung (Bestellung eingegangen)
-    pickup_ready         Abholbereit
-    payment_reminder     Zahlungserinnerung
-    shop_notification    Betreiber-Benachrichtigung
-    contact              Kontaktanfrage
+    order_confirmation    Bestellbestätigung
+    production_started    Produktionsstart (bzw. Versand-/Abholvorbereitung)
+    shipment              Versandbestätigung
+    pickup_confirmation   Abholbestätigung (Bestellung eingegangen)
+    pickup_ready          Abholbereit
+    payment_reminder      Zahlungserinnerung
+    payment_confirmation  Zahlungsbestätigung
+    order_completed       Bestellabschluss
+    order_cancelled       Stornierungsbestätigung
+    order_refunded        Rückerstattungsbestätigung
+    shop_notification     Betreiber-Benachrichtigung
+    contact               Kontaktanfrage
   Über email-message.html lassen sich diese Typen unterschiedlich gestalten; der
   Inhalt steckt in {{message.title}}, {{message.intro}}, {{message.note}},
   {{message.greeting}}. In Kontakt-/Betreiber-Mails sind Fortschritt und Artikel leer.
 
   Verfügbare Daten (Auswahl):
-    Bestellung:  {{order_number}} {{order_date}} {{order_datetime}} {{status}}
-                 {{status_label}} {{payment_method}} {{payment_status}}
+    Bestellung:  {{order_number}} {{order_invoice_number}} {{order_date}} {{order_datetime}}
+                 {{status}} {{status_label}} {{payment_method}} {{payment_status}}
                  {{payment_status_label}} {{is_paid}} {{is_payment_pending}}
+    Buttons:     {{order_url}} {{has_order_url}} {{order_button_html}}
+                 {{tracking_url}} {{has_tracking}} {{tracking_button_html}} {{has_tracking_button}}
+                 (Fertige Inline-CSS-Buttons als Roh-HTML: {{{order_button_html}}})
+    Rechnung:    {{invoice_attached}} (true, wenn eine PDF tatsächlich angehängt ist)
+    Vorkasse:    {{is_vorkasse}} {{bank_name}} {{bank_iban}} {{bank_bic}}
+                 {{has_bank_details}} {{amount_due_formatted}} {{purpose}}
+                 {{bank_details_html}} (fertige Bank-Box als Roh-HTML)
+    Bereiche:    {{items_label}} {{progress_label}} {{totals_label}}
+                 (Bereichsüberschriften; je Design über email-texts.json änderbar)
     Versand:     {{shipping_method}} {{is_pickup}} {{is_shipping}}
                  {{#has_tracking}}{{tracking_number}} {{tracking_url}}{{/has_tracking}}
     Abholung:    {{pickup_code}} {{pickup_compartment}} {{is_pickup_ready}}
@@ -869,6 +901,36 @@ Kunden-Mails (email.html + optionale Teilvorlagen):
     Fortschritt ({{#steps}}): {{label}} {{state_label}} {{icon}} {{number}}
                  {{done}} {{current}} {{pending}}   (je Schritt genau ein Zustand)
                  Zahlung separat: {{payment_status_label}} {{#is_paid}}...{{/is_paid}}
+
+Individuelle Mailtexte (email-texts.json) – OPTIONAL:
+  Über eine "email-texts.json" im Wurzelverzeichnis kann JEDES Design eigene
+  Texte je Mailtyp hinterlegen (z. B. Du-Ansprache, Hinweise auf vorhandene
+  Game-Worn-Trikots statt Neuproduktion). Fehlt die Datei oder ein Eintrag, gilt
+  exakt der neutrale Standard – andere Shops bleiben unverändert. Struktur:
+    {
+      "mails": {
+        "order_confirmation": {
+          "title": "Vielen Dank für deine Bestellung!",
+          "intro": "Wir haben deine Bestellung erhalten. Schon bald gehört ein Stück Löwen-Geschichte dir.",
+          "note": ""
+        }
+      },
+      "labels": {
+        "order_button": "Meine Bestellung ansehen",
+        "tracking_button": "Sendung verfolgen",
+        "items": "Deine Artikel",
+        "progress": "Bestellstatus",
+        "totals": "Übersicht"
+      }
+    }
+  "mails":  Schlüssel = Mailtyp (siehe Liste oben). Pro Typ optional:
+              title -> Überschrift der Mail ({{message.title}})
+              intro -> Einleitungstext       ({{message.intro}})
+              note  -> Zusatzhinweis         ({{message.note}}, "" = kein Hinweis)
+  "labels": Beschriftungen für den Bestell-Button, den Tracking-Button und die
+            Bereichsüberschriften (Artikel / Fortschritt / Summen).
+  Hinweis: Ein Rechnungs-Hinweis im Text wird nur erwähnt, wenn tatsächlich eine
+  PDF angehängt ist (sonst wird der Standard-Rechnungshinweis automatisch entfernt).
 
 Rechnung (invoice.json):
   Legt man eine "invoice.json" ins ZIP, wird das Rechnungs-Layout daran angepasst.

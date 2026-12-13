@@ -7,7 +7,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import { generateInvoice } from '../services/invoice.js';
 import { generateCancellationInvoice } from '../services/cancellation_invoice.js';
-import { sendOrderConfirmation, sendShopOrderNotification, sendPickupConfirmation, sendVorkassePaymentReminder, sendOrderProductionStarted } from '../services/email.js';
+import { sendOrderConfirmation, sendShopOrderNotification, sendPickupConfirmation, sendVorkassePaymentReminder, sendOrderProductionStarted, sendPaymentConfirmation, sendOrderCompleted, sendOrderCancelled, sendOrderRefunded } from '../services/email.js';
 import { validateVoucherForShop } from '../services/vouchers.js';
 import { withResolvedItemImages } from '../services/orderImages.js';
 import { buildOrderSuccessPayload } from '../services/orderSuccess.js';
@@ -500,6 +500,30 @@ router.post('/:shopId/admin/orders/:orderId/cancel', async (req, res) => {
     if (!pdfPath) {
       return res.status(500).json({ success: false, error: 'Storno erstellt, aber PDF konnte nicht erzeugt werden.' });
     }
+
+    // Stornierungsbestätigung an den Kunden – nur beim vollständigen Storno und
+    // genau einmal (Dedup über orders.cancellation_email_sent_at).
+    let cancellationMailNote = 'nicht ausgelöst (nicht vollständig storniert)';
+    try {
+      const updated = db.prepare('SELECT status, cancellation_email_sent_at FROM orders WHERE id = ?').get(orderId) as any;
+      if (updated?.status === 'cancelled') {
+        if (updated.cancellation_email_sent_at) {
+          cancellationMailNote = `übersprungen (bereits versendet am ${updated.cancellation_email_sent_at})`;
+        } else {
+          const sent = await sendOrderCancelled(orderId);
+          if (sent) {
+            const at = new Date().toISOString();
+            db.prepare('UPDATE orders SET cancellation_email_sent_at = ? WHERE id = ?').run(at, orderId);
+            cancellationMailNote = `versendet am ${at}`;
+          } else {
+            cancellationMailNote = 'Versand fehlgeschlagen oder kein Empfänger (nicht markiert – erneuter Versuch möglich)';
+          }
+        }
+      }
+    } catch (mailErr) {
+      console.error(`[OrderCancel] Stornierungsbestätigung fehlgeschlagen für ${orderId}:`, mailErr);
+    }
+    console.log(`[OrderCancel] Bestellung ${orderId}: Stornierungsbestätigung: ${cancellationMailNote}`);
 
     res.json({
       success: true,
@@ -1884,9 +1908,49 @@ router.put('/:shopId/admin/orders/:orderId/status', async (req, res) => {
         }
     }
 
+    // Statusabhängige Mails: Zahlungsbestätigung, Bestellabschluss, Stornierung,
+    // Rückerstattung. Jede wird genau einmal versendet (Dedup über *_email_sent_at),
+    // damit wiederholte Status-/Zahlungsupdates keine Doppel-Mails erzeugen.
+    const sendOnce = async (flagColumn: string, sender: () => Promise<boolean>): Promise<string> => {
+        const row = db.prepare(`SELECT ${flagColumn} AS flag FROM orders WHERE id = ?`).get(orderId) as { flag: string | null } | undefined;
+        if (row?.flag) return `übersprungen (bereits versendet am ${row.flag})`;
+        const ok = await sender();
+        if (ok) {
+            const at = new Date().toISOString();
+            db.prepare(`UPDATE orders SET ${flagColumn} = ? WHERE id = ?`).run(at, orderId);
+            return `versendet am ${at}`;
+        }
+        return 'Versand fehlgeschlagen oder kein Empfänger (nicht markiert – erneuter Versuch möglich)';
+    };
+
+    const paidNow = payment_status === 'paid' || payment_status === 'completed';
+    const wasPaid = before.payment_status === 'paid' || before.payment_status === 'completed';
+
+    let paymentMailNote = 'nicht ausgelöst';
+    if (paidNow && !wasPaid) {
+        paymentMailNote = await sendOnce('payment_confirmation_email_sent_at', () => sendPaymentConfirmation(orderId));
+    }
+
+    let completionMailNote = 'nicht ausgelöst';
+    if (status === 'completed') {
+        completionMailNote = await sendOnce('completion_email_sent_at', () => sendOrderCompleted(orderId));
+    }
+
+    let cancelMailNote = 'nicht ausgelöst';
+    if (status === 'cancelled') {
+        cancelMailNote = await sendOnce('cancellation_email_sent_at', () => sendOrderCancelled(orderId));
+    }
+
+    let refundMailNote = 'nicht ausgelöst';
+    if (payment_status === 'refunded' && before.payment_status !== 'refunded') {
+        refundMailNote = await sendOnce('refund_email_sent_at', () => sendOrderRefunded(orderId));
+    }
+
     console.log(
         `[OrderStatus] Bestellung ${orderId}: status="${status ?? '-'}" (vorher "${before.status}"), ` +
-        `payment_status="${payment_status ?? '-'}" (vorher "${before.payment_status}") → Produktionsstart-Mail: ${productionMailNote}`
+        `payment_status="${payment_status ?? '-'}" (vorher "${before.payment_status}") → Produktionsstart-Mail: ${productionMailNote}; ` +
+        `Zahlungsbestätigung: ${paymentMailNote}; Bestellabschluss: ${completionMailNote}; ` +
+        `Stornierung: ${cancelMailNote}; Rückerstattung: ${refundMailNote}`
     );
 
     res.json({ success: true, productionMailSent });

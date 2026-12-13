@@ -143,11 +143,17 @@ const ShopDashboard: React.FC = () => {
   // Auswählbare Mailarten für die Testmail (spiegelt die Mailtypen des Backends)
   const TEST_MAIL_TYPES: Array<{ value: string; label: string }> = [
     { value: 'order_confirmation', label: 'Bestellbestätigung' },
-    { value: 'production_started', label: 'Produktionsstart' },
-    { value: 'shipment', label: 'Versand' },
-    { value: 'pickup_confirmation', label: 'Abholung (Bestellung eingegangen)' },
+    { value: 'production_started', label: 'Produktionsstart / Versand- & Abholvorbereitung' },
+    { value: 'shipment', label: 'Versandbestätigung' },
+    { value: 'pickup_confirmation', label: 'Abholbestätigung (Bestellung eingegangen)' },
     { value: 'pickup_ready', label: 'Abholbereit' },
-    { value: 'payment_reminder', label: 'Zahlungserinnerung' }
+    { value: 'payment_reminder', label: 'Zahlungserinnerung' },
+    { value: 'payment_confirmation', label: 'Zahlungsbestätigung' },
+    { value: 'order_completed', label: 'Bestellabschluss' },
+    { value: 'order_cancelled', label: 'Stornierungsbestätigung' },
+    { value: 'order_refunded', label: 'Rückerstattungsbestätigung' },
+    { value: 'shop_notification', label: 'Benachrichtigung an den Shop (intern)' },
+    { value: 'contact', label: 'Kontaktanfrage' }
   ];
 
   const sendTestEmail = async () => {

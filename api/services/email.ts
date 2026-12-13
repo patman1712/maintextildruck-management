@@ -8,6 +8,8 @@ import {
     applyShopEmailFrame,
     buildLogoHtml,
     getMailTypeInfo,
+    resolveMailTypeInfo,
+    buildOrderDetailUrl,
     type MailType
 } from './emailTemplates.js';
 
@@ -419,7 +421,12 @@ export const sendOrderConfirmation = async (orderId: string, invoicePath: string
             mailType: 'order_confirmation',
             vars,
             defaultMessageHtml,
-            sections: [],
+            sections: [
+                { key: 'progress' },
+                { key: 'items' },
+                { key: 'totals' }
+            ],
+            hasInvoice: !!invoicePath,
             buildStandard: (content) => standardShell({
                 branding,
                 title: 'Bestellbestätigung',
@@ -531,7 +538,11 @@ export const sendShipmentNotification = async (orderId: string, trackingNumber?:
             mailType: 'shipment',
             vars,
             defaultMessageHtml,
-            sections: [],
+            sections: [
+                { key: 'progress' },
+                { key: 'items' },
+                { key: 'totals' }
+            ],
             buildStandard: (content) => standardShell({
                 branding,
                 title: 'Versandupdate',
@@ -668,6 +679,154 @@ export const sendOrderProductionStarted = async (orderId: string): Promise<boole
         return false;
     }
 };
+
+// ============================================
+// Statusabhängige Bestell-Mails
+// (Zahlungsbestätigung, Bestellabschluss, Stornierung, Rückerstattung)
+// ============================================
+// Gemeinsamer Aufbau: Die mailtyp-spezifischen Texte stammen je Design aus
+// shops.custom_email_texts (Fallback: neutrale Standardtexte). Der aktuelle
+// Bestell-/Zahlungsstatus wird immer live aus der Bestellung gelesen.
+const sendOrderStatusMail = async (opts: {
+    orderId: string;
+    mailType: MailType;
+    tag: string;
+    accent: string;
+    headerTitle: string;
+    headerKicker: string;
+    sections: Array<{ key: 'items' | 'totals' | 'progress'; label?: string }>;
+}): Promise<boolean> => {
+    const config = getEmailConfig();
+    if (!config) {
+        console.warn(`[${opts.tag}] E-Mail-Konfiguration fehlt. Versand übersprungen.`);
+        return false;
+    }
+    try {
+        const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(opts.orderId) as any;
+        if (!order) {
+            console.warn(`[${opts.tag}] Bestellung ${opts.orderId} nicht gefunden.`);
+            return false;
+        }
+        if (!order.customer_email) {
+            console.warn(`[${opts.tag}] Bestellung ${opts.orderId} hat keine Kunden-E-Mail. Versand übersprungen.`);
+            return false;
+        }
+
+        const branding = resolveShopBranding(order.shop_id, { company_name: config.sender_name, primary_color: opts.accent, secondary_color: opts.accent });
+        const orderNumber = String(order.order_number || order.id);
+        const typeInfo = resolveMailTypeInfo(order.shop_id, opts.mailType);
+        const subject = `${typeInfo.title} – Bestellung #${orderNumber}`;
+
+        const vars = {
+            shop_name: branding.company_name,
+            customer_name: order.customer_name || '',
+            order_number: orderNumber,
+            subject,
+            year: String(new Date().getFullYear()),
+            logo_url: branding.logo_url,
+            email_logo_url: branding.email_logo_url,
+            primary_color: branding.primary_color,
+            secondary_color: branding.secondary_color,
+            footer_text: branding.footer_text
+        };
+
+        const defaultMessageHtml = `
+            <h2 style="margin:0 0 12px; font-size:22px; color:#0f172a;">${escapeHtml(typeInfo.title)}</h2>
+            <p style="font-size:14px; color:#0f172a; line-height:1.6; margin:0 0 10px;">${escapeHtml(typeInfo.intro)}</p>
+            ${typeInfo.note ? `<p style="font-size:13px; color:#475569; line-height:1.6; margin:0;">${escapeHtml(typeInfo.note)}</p>` : ''}`;
+
+        const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(opts.orderId) as any[];
+        const { html } = composeOrderMail({
+            shopId: order.shop_id,
+            order,
+            items,
+            mailType: opts.mailType,
+            vars,
+            defaultMessageHtml,
+            sections: opts.sections,
+            buildStandard: (content) => standardShell({
+                branding,
+                title: typeInfo.title,
+                maxWidth: 720,
+                headerHtml: gradientHeader(branding, { kicker: opts.headerKicker, title: opts.headerTitle, right: `#${orderNumber}` }),
+                bodyHtml: `${centeredLogo(branding)}${content}`
+            })
+        });
+
+        const text = [
+            typeInfo.title,
+            `Bestellung #${orderNumber}`,
+            '',
+            typeInfo.intro,
+            ...(typeInfo.note ? ['', typeInfo.note] : []),
+            '',
+            'Artikel:',
+            ...items.map((it: any, idx: number) =>
+                `${idx + 1}. ${it.item_name || ''} | ${Number(it.quantity) || 0}x | ${(Number(it.price) || 0).toFixed(2).replace('.', ',')} €`),
+            '',
+            `Gesamtbetrag: ${(Number(order.total_amount) || 0).toFixed(2).replace('.', ',')} €`
+        ].join('\n');
+
+        const sent = await sendEmailWithInvoice({ to: [order.customer_email], subject, text, html });
+        if (sent) {
+            console.log(`[${opts.tag}] Mail an ${order.customer_email} für Bestellung ${orderNumber} versendet.`);
+        } else {
+            console.error(`[${opts.tag}] Versand für Bestellung ${orderNumber} fehlgeschlagen.`);
+        }
+        return sent;
+    } catch (e) {
+        console.error(`[${opts.tag}] Fehler beim Erstellen/Versand:`, e);
+        return false;
+    }
+};
+
+/** Zahlungsbestätigung: Zahlstatus wechselt auf bezahlt. */
+export const sendPaymentConfirmation = (orderId: string): Promise<boolean> =>
+    sendOrderStatusMail({
+        orderId,
+        mailType: 'payment_confirmation',
+        tag: 'Payment Confirmation',
+        accent: '#16a34a',
+        headerKicker: 'Zahlung',
+        headerTitle: 'Ihre Zahlung ist eingegangen',
+        sections: [{ key: 'progress' }, { key: 'items' }, { key: 'totals' }]
+    });
+
+/** Bestellabschluss: Bestellung vollständig abgeschlossen. */
+export const sendOrderCompleted = (orderId: string): Promise<boolean> =>
+    sendOrderStatusMail({
+        orderId,
+        mailType: 'order_completed',
+        tag: 'Order Completed',
+        accent: '#0f172a',
+        headerKicker: 'Abschluss',
+        headerTitle: 'Ihre Bestellung ist abgeschlossen',
+        sections: [{ key: 'progress' }, { key: 'items' }, { key: 'totals' }]
+    });
+
+/** Stornierungsbestätigung: Bestellung (vollständig) storniert. */
+export const sendOrderCancelled = (orderId: string): Promise<boolean> =>
+    sendOrderStatusMail({
+        orderId,
+        mailType: 'order_cancelled',
+        tag: 'Order Cancelled',
+        accent: '#b91c1c',
+        headerKicker: 'Stornierung',
+        headerTitle: 'Ihre Bestellung wurde storniert',
+        sections: [{ key: 'items' }, { key: 'totals' }]
+    });
+
+/** Rückerstattungsbestätigung: tatsächlich erfolgte Rückzahlung. */
+export const sendOrderRefunded = (orderId: string): Promise<boolean> =>
+    sendOrderStatusMail({
+        orderId,
+        mailType: 'order_refunded',
+        tag: 'Order Refunded',
+        accent: '#7c3aed',
+        headerKicker: 'Rückerstattung',
+        headerTitle: 'Ihre Rückerstattung wurde veranlasst',
+        sections: [{ key: 'totals' }, { key: 'items' }]
+    });
 
 // ============================================
 // Betreiber-Benachrichtigung über neue Bestellung
@@ -893,7 +1052,11 @@ export const sendPickupConfirmation = async (orderId: string) => {
             mailType: 'pickup_confirmation',
             vars,
             defaultMessageHtml,
-            sections: [],
+            sections: [
+                { key: 'progress' },
+                { key: 'items' },
+                { key: 'totals' }
+            ],
             buildStandard: (content) => standardShell({
                 branding,
                 title: 'Abholung',
@@ -973,7 +1136,11 @@ export const sendPickupReady = async (orderId: string, code: string, compartment
             mailType: 'pickup_ready',
             vars,
             defaultMessageHtml,
-            sections: [],
+            sections: [
+                { key: 'progress' },
+                { key: 'items' },
+                { key: 'totals' }
+            ],
             buildStandard: (content) => standardShell({
                 branding,
                 title: 'Abholbereit',
@@ -1105,7 +1272,11 @@ export const sendVorkassePaymentReminder = async (orderId: string, customNote?: 
             mailType: 'payment_reminder',
             vars,
             defaultMessageHtml,
-            sections: [],
+            sections: [
+                { key: 'progress' },
+                { key: 'items' },
+                { key: 'totals' }
+            ],
             buildStandard: (content) => standardShell({
                 branding,
                 title: 'Zahlungserinnerung',
@@ -1196,6 +1367,20 @@ const TEST_ORDER_FOR = (mailType: MailType, shopId: string, to: string) => {
             base.status = 'pending_payment';
             base.payment_status = 'pending';
             break;
+        case 'payment_confirmation':
+            base.status = 'active';
+            base.payment_status = 'paid';
+            break;
+        case 'order_completed':
+            base.status = 'completed';
+            base.payment_status = 'paid';
+            break;
+        case 'order_cancelled':
+            base.status = 'cancelled';
+            break;
+        case 'order_refunded':
+            base.payment_status = 'refunded';
+            break;
         case 'shop_notification':
             base.status = 'active';
             break;
@@ -1208,10 +1393,22 @@ const TEST_ORDER_FOR = (mailType: MailType, shopId: string, to: string) => {
 // Standard-Bereiche je Mailart (identisch zu den echten Mails).
 const sectionsForMailType = (mailType: MailType): MailSection[] => {
     switch (mailType) {
-        case 'production_started':
-            return [{ key: 'items', label: 'Ihre Artikel' }, { key: 'totals' }, { key: 'progress', label: 'Fortschritt' }];
+        case 'contact':
+            return [];
         case 'shop_notification':
-            return [{ key: 'items', label: 'Artikel' }, { key: 'totals' }];
+            return [{ key: 'items' }, { key: 'totals' }];
+        case 'order_cancelled':
+        case 'order_refunded':
+            return [{ key: 'items' }, { key: 'totals' }];
+        case 'production_started':
+        case 'order_confirmation':
+        case 'shipment':
+        case 'pickup_confirmation':
+        case 'pickup_ready':
+        case 'payment_reminder':
+        case 'payment_confirmation':
+        case 'order_completed':
+            return [{ key: 'progress' }, { key: 'items' }, { key: 'totals' }];
         default:
             return [];
     }
@@ -1239,7 +1436,7 @@ export const sendShopTestEmail = async (
             primary_color: '#3b82f6',
             secondary_color: '#1e40af'
         });
-        const typeInfo = getMailTypeInfo(mailType);
+        const typeInfo = resolveMailTypeInfo(shopId, mailType);
         const order = TEST_ORDER_FOR(mailType, shopId, to);
         const items = TEST_SAMPLE_ITEMS();
         const subject = `[TEST] ${typeInfo.label} – Bestellung #${order.order_number}`;

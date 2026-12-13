@@ -989,6 +989,24 @@ try {
       console.log('Migrating database: Adding production_start_email_sent_at to orders (einmalige Produktionsstart-Mail)');
       db.exec("ALTER TABLE orders ADD COLUMN production_start_email_sent_at TEXT");
     }
+    // Einmal-Versand-Flags für statusabhängige Mails (verhindern Doppelversand
+    // bei wiederholten Status-/Zahlungs-Updates desselben Übergangs).
+    if (!orderCols.some(col => col.name === 'payment_confirmation_email_sent_at')) {
+      console.log('Migrating database: Adding payment_confirmation_email_sent_at to orders');
+      db.exec("ALTER TABLE orders ADD COLUMN payment_confirmation_email_sent_at TEXT");
+    }
+    if (!orderCols.some(col => col.name === 'completion_email_sent_at')) {
+      console.log('Migrating database: Adding completion_email_sent_at to orders');
+      db.exec("ALTER TABLE orders ADD COLUMN completion_email_sent_at TEXT");
+    }
+    if (!orderCols.some(col => col.name === 'cancellation_email_sent_at')) {
+      console.log('Migrating database: Adding cancellation_email_sent_at to orders');
+      db.exec("ALTER TABLE orders ADD COLUMN cancellation_email_sent_at TEXT");
+    }
+    if (!orderCols.some(col => col.name === 'refund_email_sent_at')) {
+      console.log('Migrating database: Adding refund_email_sent_at to orders');
+      db.exec("ALTER TABLE orders ADD COLUMN refund_email_sent_at TEXT");
+    }
   } catch (e) {
     console.error('Migration error (orders pickup fields):', e);
   }
@@ -1222,6 +1240,13 @@ try {
   if (!shopColsTemplate.some(col => col.name === 'custom_email_partials')) {
     console.log('Migrating database: Adding custom_email_partials to shops table');
     db.exec('ALTER TABLE shops ADD COLUMN custom_email_partials TEXT');
+  }
+  // Optionale, pro Custom Design konfigurierbare Mailtexte (email-texts.json aus
+  // dem Design-ZIP). Erlaubt je Mailtyp eigene Titel/Texte/Hinweise sowie Button-
+  // und Bereichsbeschriftungen, ohne andere Shops zu verändern.
+  if (!shopColsTemplate.some(col => col.name === 'custom_email_texts')) {
+    console.log('Migrating database: Adding custom_email_texts to shops table');
+    db.exec('ALTER TABLE shops ADD COLUMN custom_email_texts TEXT');
   }
   // Optionale Feature-Konfiguration eines Custom Designs (manifest.json aus dem ZIP,
   // z. B. { "features": { "category_featured_products": { ... } } }).
