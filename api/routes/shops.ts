@@ -91,14 +91,22 @@ function attachFeaturedProducts(
     return fallback ? (fallback.thumbnail_url || fallback.file_url || '') : '';
   };
 
-  // Produkte je Kategorie gruppieren (Primär- + Zusatzkategorien).
-  const byCategory = new Map<string, any[]>();
-  const push = (categoryId: string | null | undefined, product: any) => {
+  // Kategoriezuordnungen je Assignment bündeln (Primärkategorie + Junction-Tabelle).
+  const categoriesByAssignment = new Map<string, Set<string>>();
+  const addMapping = (assignmentId: string, categoryId: string | null | undefined) => {
     if (!categoryId) return;
-    const list = byCategory.get(categoryId) || [];
-    list.push(product);
-    byCategory.set(categoryId, list);
+    const set = categoriesByAssignment.get(assignmentId) || new Set<string>();
+    set.add(categoryId);
+    categoriesByAssignment.set(assignmentId, set);
   };
+  for (const p of products) addMapping(p.assignment_id, p.category_id);
+  for (const m of mappings) addMapping(m.shop_product_assignment_id, m.category_id);
+
+  // Produkte je Kategorie gruppieren. Jedes Produkt wird pro Kategorie nur EINMAL
+  // aufgenommen: Die Primärkategorie steht zugleich in `shop_product_assignment_categories`,
+  // wodurch das Produkt sonst doppelt in derselben Kategorie landen würde
+  // (Deduplizierung über die eindeutige Produkt-ID).
+  const byCategory = new Map<string, Map<string, any>>();
   for (const p of products) {
     const item = {
       id: p.product_id,
@@ -110,9 +118,15 @@ function attachFeaturedProducts(
       _sort_order: Number(p.sort_order) || 0,
       _created_at: p.created_at || '',
     };
-    push(p.category_id, item);
-    for (const m of mappings) {
-      if (m.shop_product_assignment_id === p.assignment_id) push(m.category_id, item);
+    const categoryIds = categoriesByAssignment.get(p.assignment_id);
+    if (!categoryIds) continue;
+    for (const categoryId of categoryIds) {
+      let bucket = byCategory.get(categoryId);
+      if (!bucket) {
+        bucket = new Map<string, any>();
+        byCategory.set(categoryId, bucket);
+      }
+      if (!bucket.has(item.id)) bucket.set(item.id, item);
     }
   }
 
@@ -133,7 +147,7 @@ function attachFeaturedProducts(
       category.featured_products = [];
       return;
     }
-    let list = (byCategory.get(category.id) || []).slice();
+    let list = Array.from(byCategory.get(category.id)?.values() ?? []);
     if (config.available_only) list = list.filter((p) => p.available);
     list.sort(compare);
     category.featured_products = list.slice(0, config.limit);
