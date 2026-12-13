@@ -140,6 +140,10 @@ const ShopDashboard: React.FC = () => {
   const [testEmailSending, setTestEmailSending] = useState(false);
   const [testEmailMsg, setTestEmailMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  // ---- Shop-eigener PayPal-Account (nur Admin) ----
+  const [isTestingShopPaypal, setIsTestingShopPaypal] = useState(false);
+  const [shopPaypalMsg, setShopPaypalMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
   // Auswählbare Mailarten für die Testmail (spiegelt die Mailtypen des Backends)
   const TEST_MAIL_TYPES: Array<{ value: string; label: string }> = [
     { value: 'order_confirmation', label: 'Bestellbestätigung' },
@@ -607,6 +611,41 @@ const ShopDashboard: React.FC = () => {
     } catch (e: any) {
         console.error(e);
         alert('Fehler: ' + e.message);
+    }
+  };
+
+  // Aktualisiert einzelne Felder der shop-eigenen PayPal-Konfiguration.
+  const updateShopPaypal = (patch: Record<string, any>) => {
+    setShop((prev) => prev ? ({ ...(prev as any), paypal_config: { ...((prev as any).paypal_config || {}), ...patch } } as any) : prev);
+  };
+
+  // Testet die shop-eigenen PayPal-Zugangsdaten (Secret wird bei Bedarf serverseitig nachgeladen).
+  const handleTestShopPaypal = async () => {
+    if (!shop) return;
+    const cfg = (shop as any).paypal_config || {};
+    setIsTestingShopPaypal(true);
+    setShopPaypalMsg(null);
+    try {
+      const res = await fetch('/api/paypal/test-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: cfg.client_id,
+          clientSecret: cfg.client_secret,
+          mode: cfg.mode || 'sandbox',
+          shopId: shop.id
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setShopPaypalMsg({ type: 'ok', text: data.message || 'Verbindung erfolgreich!' });
+      } else {
+        setShopPaypalMsg({ type: 'err', text: data.error || 'Verbindung fehlgeschlagen.' });
+      }
+    } catch (e: any) {
+      setShopPaypalMsg({ type: 'err', text: 'Netzwerkfehler: ' + e.message });
+    } finally {
+      setIsTestingShopPaypal(false);
     }
   };
 
@@ -1716,6 +1755,84 @@ const ShopDashboard: React.FC = () => {
                                 <Save size={16} className="mr-2" />
                                 {isSavingShipping ? 'Speichert...' : 'Versandkosten speichern'}
                             </button>
+                        </div>
+                    )}
+
+                    {isAdmin && (
+                        <div className="pt-6 border-t border-slate-200">
+                            <h4 className="font-bold text-slate-700 mb-4">PayPal</h4>
+                            <label className="flex items-center space-x-3">
+                                <input
+                                    type="checkbox"
+                                    className="h-4 w-4"
+                                    checked={!!(shop as any).paypal_config?.enabled}
+                                    onChange={(e) => updateShopPaypal({ enabled: e.target.checked })}
+                                />
+                                <span className="text-sm text-slate-700 font-medium">Eigenen PayPal-Account für diesen Shop verwenden</span>
+                            </label>
+                            <p className="text-xs text-slate-500 mt-1">
+                                Nur ein Administrator kann das setzen. Ist die Option deaktiviert oder sind die Zugangsdaten unvollständig, wird automatisch der globale Standard-PayPal-Account verwendet.
+                            </p>
+
+                            {(shop as any).paypal_config?.enabled && (
+                                <div className="mt-4 bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 uppercase tracking-widest mb-1">Client-ID</label>
+                                        <input
+                                            type="text"
+                                            className="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"
+                                            value={(shop as any).paypal_config?.client_id || ''}
+                                            onChange={(e) => updateShopPaypal({ client_id: e.target.value })}
+                                            placeholder="z. B. AXxxxxxxxxxxxxxxxxxx"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 uppercase tracking-widest mb-1">Client-Secret</label>
+                                        <input
+                                            type="password"
+                                            className="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"
+                                            value={(shop as any).paypal_config?.client_secret || ''}
+                                            onChange={(e) => updateShopPaypal({ client_secret: e.target.value })}
+                                            placeholder={(shop as any).paypal_config?.has_secret ? '•••••••• (gespeichert – leer lassen zum Beibehalten)' : 'z. B. ELxxxxxxxxxxxxxxxxxxxx'}
+                                        />
+                                        <p className="text-xs text-slate-500 mt-1">
+                                            Aus Sicherheitsgründen wird das Secret nie angezeigt. Leer lassen, um das hinterlegte Secret beizubehalten.
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 uppercase tracking-widest mb-1">Modus</label>
+                                        <select
+                                            className="w-full md:w-64 border border-slate-300 rounded-lg p-2 text-sm bg-white"
+                                            value={(shop as any).paypal_config?.mode || 'sandbox'}
+                                            onChange={(e) => updateShopPaypal({ mode: e.target.value })}
+                                        >
+                                            <option value="sandbox">Sandbox (Test)</option>
+                                            <option value="live">Live (Produktion)</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="flex items-center gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={handleTestShopPaypal}
+                                            disabled={isTestingShopPaypal}
+                                            className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center text-white ${isTestingShopPaypal ? 'bg-slate-300 cursor-not-allowed' : 'bg-slate-800 hover:bg-slate-700'}`}
+                                        >
+                                            <Zap size={16} className="mr-2" />
+                                            {isTestingShopPaypal ? 'Teste...' : 'Verbindung testen'}
+                                        </button>
+                                        {shopPaypalMsg && (
+                                            <span className={`text-xs font-medium ${shopPaypalMsg.type === 'ok' ? 'text-green-600' : 'text-red-600'}`}>
+                                                {shopPaypalMsg.text}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <p className="text-xs text-slate-500">
+                                        Änderungen werden über „Speichern" oben übernommen.
+                                    </p>
+                                </div>
+                            )}
                         </div>
                     )}
 

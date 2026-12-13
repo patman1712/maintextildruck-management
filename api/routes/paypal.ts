@@ -23,11 +23,55 @@ async function getAccessToken(clientId: string, clientSecret: string, mode: stri
     return data.access_token;
 }
 
+// Ermittelt die zu verwendenden PayPal-Zugangsdaten.
+// Bevorzugt den shop-eigenen Account, sofern dieser aktiviert und vollständig ist.
+// Andernfalls wird die globale Standard-Konfiguration verwendet.
+function resolvePaypalConfig(shopId?: string): { clientId: string; clientSecret: string; mode: string } | null {
+    if (shopId) {
+        try {
+            const shop = db.prepare('SELECT paypal_config FROM shops WHERE id = ?').get(shopId) as any;
+            if (shop?.paypal_config) {
+                const cfg = typeof shop.paypal_config === 'string' ? JSON.parse(shop.paypal_config) : shop.paypal_config;
+                if (cfg && cfg.enabled && cfg.client_id && cfg.client_secret) {
+                    return {
+                        clientId: String(cfg.client_id),
+                        clientSecret: String(cfg.client_secret),
+                        mode: cfg.mode === 'live' ? 'live' : 'sandbox'
+                    };
+                }
+            }
+        } catch (error) {
+            console.error('Shop PayPal config error:', error);
+        }
+    }
+
+    const config = db.prepare("SELECT paypal_client_id, paypal_client_secret, paypal_mode FROM global_payment_config WHERE id = 'main'").get() as any;
+    if (!config || !config.paypal_client_id || !config.paypal_client_secret) {
+        return null;
+    }
+    return {
+        clientId: config.paypal_client_id,
+        clientSecret: config.paypal_client_secret,
+        mode: config.paypal_mode || 'sandbox'
+    };
+}
+
 // Test Configuration
 router.post('/test-config', async (req, res) => {
     try {
-        const { clientId, clientSecret, mode } = req.body;
-        
+        let { clientId, clientSecret, mode, shopId } = req.body;
+
+        // Für shop-eigene Konten darf das (nicht erneut eingegebene) Secret aus dem Shop geladen werden.
+        if (shopId && !clientSecret) {
+            const shop = db.prepare('SELECT paypal_config FROM shops WHERE id = ?').get(String(shopId)) as any;
+            if (shop?.paypal_config) {
+                const cfg = typeof shop.paypal_config === 'string' ? JSON.parse(shop.paypal_config) : shop.paypal_config;
+                if (!clientId && cfg.client_id) clientId = cfg.client_id;
+                if (cfg.client_secret) clientSecret = cfg.client_secret;
+                if (!mode && cfg.mode) mode = cfg.mode;
+            }
+        }
+
         if (!clientId || !clientSecret) {
             return res.status(400).json({ success: false, error: 'Client ID and Secret are required' });
         }
@@ -48,16 +92,17 @@ router.post('/test-config', async (req, res) => {
 // Get Client ID (Public)
 router.get('/config', (req, res) => {
     try {
-        const config = db.prepare("SELECT paypal_client_id, paypal_mode FROM global_payment_config WHERE id = 'main'").get() as any;
-        
-        if (!config || !config.paypal_client_id) {
+        const shopId = typeof req.query.shopId === 'string' ? req.query.shopId : undefined;
+        const config = resolvePaypalConfig(shopId);
+
+        if (!config || !config.clientId) {
             return res.status(404).json({ success: false, error: 'PayPal not configured' });
         }
 
         res.json({ 
             success: true, 
-            clientId: config.paypal_client_id,
-            mode: config.paypal_mode || 'sandbox'
+            clientId: config.clientId,
+            mode: config.mode || 'sandbox'
         });
     } catch (error: any) {
         res.status(500).json({ success: false, error: error.message });
@@ -67,16 +112,16 @@ router.get('/config', (req, res) => {
 // Create Order
 router.post('/create-order', async (req, res) => {
     try {
-        const { amount, currency, items, shipping, discount } = req.body;
+        const { amount, currency, items, shipping, discount, shopId } = req.body;
 
-        const config = db.prepare("SELECT * FROM global_payment_config WHERE id = 'main'").get() as any;
-        if (!config || !config.paypal_client_id || !config.paypal_client_secret) {
+        const config = resolvePaypalConfig(typeof shopId === 'string' ? shopId : undefined);
+        if (!config || !config.clientId || !config.clientSecret) {
             throw new Error('PayPal not configured');
         }
 
-        const accessToken = await getAccessToken(config.paypal_client_id, config.paypal_client_secret, config.paypal_mode);
+        const accessToken = await getAccessToken(config.clientId, config.clientSecret, config.mode);
 
-        const url = config.paypal_mode === 'live'
+        const url = config.mode === 'live'
             ? 'https://api-m.paypal.com/v2/checkout/orders'
             : 'https://api-m.sandbox.paypal.com/v2/checkout/orders';
 
@@ -155,16 +200,16 @@ router.post('/create-order', async (req, res) => {
 // Capture Order
 router.post('/capture-order', async (req, res) => {
     try {
-        const { orderId } = req.body;
+        const { orderId, shopId } = req.body;
 
-        const config = db.prepare("SELECT * FROM global_payment_config WHERE id = 'main'").get() as any;
-        if (!config || !config.paypal_client_id || !config.paypal_client_secret) {
+        const config = resolvePaypalConfig(typeof shopId === 'string' ? shopId : undefined);
+        if (!config || !config.clientId || !config.clientSecret) {
             throw new Error('PayPal not configured');
         }
 
-        const accessToken = await getAccessToken(config.paypal_client_id, config.paypal_client_secret, config.paypal_mode);
+        const accessToken = await getAccessToken(config.clientId, config.clientSecret, config.mode);
 
-        const url = config.paypal_mode === 'live'
+        const url = config.mode === 'live'
             ? `https://api-m.paypal.com/v2/checkout/orders/${orderId}/capture`
             : `https://api-m.sandbox.paypal.com/v2/checkout/orders/${orderId}/capture`;
 

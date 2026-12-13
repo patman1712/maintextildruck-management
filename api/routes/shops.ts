@@ -222,6 +222,17 @@ function emptyLegalTextToNull(value: any): string | null {
   return String(value);
 }
 
+// 🔐 Sicherheits-Helper: Das Client-Secret des shop-eigenen PayPal-Accounts darf
+// niemals über öffentliche Endpunkte (Storefront) ausgeliefert werden. Es wird
+// entfernt und nur vermerkt, ob bereits eines hinterlegt ist (has_secret).
+function hideShopPaypalSecret(shop: any): any {
+  if (shop && shop.paypal_config && typeof shop.paypal_config === 'object') {
+    const { client_secret, ...rest } = shop.paypal_config;
+    shop.paypal_config = { ...rest, has_secret: !!client_secret };
+  }
+  return shop;
+}
+
 // List all shops
 router.get('/', (req, res) => {
   try {
@@ -232,6 +243,7 @@ router.get('/', (req, res) => {
         if (shop.dhl_config) shop.dhl_config = JSON.parse(shop.dhl_config);
         if (shop.paypal_config) shop.paypal_config = JSON.parse(shop.paypal_config);
         if (shop.hero_images) shop.hero_images = normalizeHeroImages(JSON.parse(shop.hero_images));
+        hideShopPaypalSecret(shop);
     });
 
     res.json({ success: true, data: shops });
@@ -267,6 +279,7 @@ router.get('/:id', (req, res) => {
     if (shop.dhl_config) shop.dhl_config = JSON.parse(shop.dhl_config);
     if (shop.paypal_config) shop.paypal_config = JSON.parse(shop.paypal_config);
     if (shop.hero_images) shop.hero_images = JSON.parse(shop.hero_images);
+    hideShopPaypalSecret(shop);
 
     // Merge Global Content (Footer/Legal)
     mergeGlobalShopContent(shop);
@@ -868,6 +881,7 @@ router.post('/', (req, res) => {
         if (shop.dhl_config) shop.dhl_config = JSON.parse(shop.dhl_config);
         if (shop.paypal_config) shop.paypal_config = JSON.parse(shop.paypal_config);
         if (shop.hero_images) shop.hero_images = normalizeHeroImages(JSON.parse(shop.hero_images));
+        hideShopPaypalSecret(shop);
     }
 
     res.json({ success: true, data: shop });
@@ -909,7 +923,7 @@ router.put('/:id', (req, res) => {
         const requester = db.prepare('SELECT role FROM users WHERE id = ?').get(voucherRequesterId) as any;
         canEditVouchers = !!requester && requester.role === 'admin';
     }
-    const existingShop = db.prepare('SELECT vouchers_enabled, custom_shipping_enabled, free_shipping_threshold FROM shops WHERE id = ?').get(id) as any;
+    const existingShop = db.prepare('SELECT vouchers_enabled, custom_shipping_enabled, free_shipping_threshold, paypal_config FROM shops WHERE id = ?').get(id) as any;
     const resolvedVouchersEnabled = canEditVouchers
         ? (vouchers_enabled ? 1 : 0)
         : Number(existingShop?.vouchers_enabled || 0);
@@ -923,6 +937,26 @@ router.put('/:id', (req, res) => {
             ? null
             : Number(free_shipping_threshold))
         : (existingShop?.free_shipping_threshold ?? null);
+
+    // 💳 Shop-eigener PayPal-Account. Das Client-Secret wird nur überschrieben,
+    // wenn tatsächlich ein neues eingegeben wurde – so bleibt ein bereits
+    // hinterlegtes Secret erhalten, ohne es erneut übertragen zu müssen.
+    let paypalConfigJson: string | null = null;
+    if (paypal_config) {
+        const incoming = typeof paypal_config === 'string' ? JSON.parse(paypal_config) : { ...paypal_config };
+        delete incoming.has_secret;
+        const hasNewSecret = incoming.client_secret && String(incoming.client_secret).trim() !== '';
+        if (!hasNewSecret) {
+            try {
+                const prev = existingShop?.paypal_config ? JSON.parse(existingShop.paypal_config) : null;
+                if (prev?.client_secret) incoming.client_secret = prev.client_secret;
+                else delete incoming.client_secret;
+            } catch {
+                delete incoming.client_secret;
+            }
+        }
+        paypalConfigJson = JSON.stringify(incoming);
+    }
 
     const query = `
       UPDATE shops 
@@ -957,7 +991,7 @@ router.put('/:id', (req, res) => {
       secondary_color,
       template,
       dhl_config ? JSON.stringify(dhl_config) : null,
-      paypal_config ? JSON.stringify(paypal_config) : null,
+      paypalConfigJson,
       donations_enabled ? 1 : 0,
       resolvedVouchersEnabled,
       resolvedCustomShipping,
@@ -987,6 +1021,7 @@ router.put('/:id', (req, res) => {
         if (shop.dhl_config) shop.dhl_config = JSON.parse(shop.dhl_config);
         if (shop.paypal_config) shop.paypal_config = JSON.parse(shop.paypal_config);
         if (shop.hero_images) shop.hero_images = normalizeHeroImages(JSON.parse(shop.hero_images));
+        hideShopPaypalSecret(shop);
         // Hinweis: Hier bewusst KEIN mergeGlobalShopContent -> der Admin-Editor soll die
         // rohen Shop-Werte sehen (leer = globaler Standardtext), damit keine Overrides entstehen.
     }

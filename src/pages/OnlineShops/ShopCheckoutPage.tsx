@@ -58,8 +58,9 @@ const ShopCheckoutPage: React.FC = () => {
   const freeShippingRemaining = freeShippingThreshold !== null && !freeShippingReached ? freeShippingThreshold - netSubtotal : null;
 
   useEffect(() => {
-    // Fetch PayPal Config
-    fetch('/api/paypal/config')
+    // Fetch PayPal Config (shop-eigener Account, sonst globaler Standard)
+    if (!shop?.id) return;
+    fetch(`/api/paypal/config?shopId=${shop.id}`)
         .then(res => res.json())
         .then(data => {
             if (data.success) {
@@ -67,7 +68,7 @@ const ShopCheckoutPage: React.FC = () => {
             }
         })
         .catch(console.error);
-  }, []);
+  }, [shop?.id]);
 
   useEffect(() => {
     if (shop?.id) {
@@ -677,6 +678,7 @@ const ShopCheckoutPage: React.FC = () => {
                                                 currency: "EUR",
                                                 shipping: shipping.toFixed(2),
                                                 discount: voucherDiscount.toFixed(2),
+                                                shopId: shop.id,
                                                 items: cart.map(i => ({
                                                     name: i.name,
                                                     quantity: i.quantity,
@@ -698,7 +700,7 @@ const ShopCheckoutPage: React.FC = () => {
                                         const res = await fetch('/api/paypal/capture-order', {
                                             method: 'POST',
                                             headers: { 'Content-Type': 'application/json' },
-                                            body: JSON.stringify({ orderId: data.orderID })
+                                            body: JSON.stringify({ orderId: data.orderID, shopId: shop.id })
                                         });
                                         const json = await res.json();
                                         if (json.success) {
