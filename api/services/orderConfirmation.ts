@@ -67,10 +67,20 @@ export const generateOrderConfirmationBuffer = async (orderId: string): Promise<
     };
 
     const tryAddLogo = async (urlStr: string, x: number, y: number, width: number, maxHeight?: number) => {
-      const absolutePath = resolveLocalPath(urlStr);
+      let absolutePath = resolveLocalPath(urlStr);
+      // Bestehende Logos: Wurde früher das verkleinerte Thumbnail
+      // ("..._thumb.png", max. 300 px) gespeichert, automatisch die Originaldatei
+      // in voller Auflösung verwenden – sofern sie noch vorliegt.
+      if (absolutePath) {
+        const original = absolutePath.replace(/_thumb(\.(?:png|jpe?g|webp|gif))$/i, '$1');
+        if (original !== absolutePath && fs.existsSync(original)) absolutePath = original;
+      }
       if (!absolutePath || !fs.existsSync(absolutePath)) return 0;
       const input = fs.readFileSync(absolutePath);
-      const meta = await sharp(input, { density: 300 }).metadata();
+      const isSvg = /\.svg$/i.test(absolutePath) || input.subarray(0, 1024).toString('utf8').includes('<svg');
+      // SVG hochauflösend rastern; Rasterbilder in Originalauflösung lesen.
+      const density = isSvg ? 900 : 300;
+      const meta = await sharp(input, { density }).metadata();
       const sourceWidth = Number(meta.width) || 1;
       const sourceHeight = Number(meta.height) || 1;
       let drawWidth = width;
@@ -79,13 +89,14 @@ export const generateOrderConfirmationBuffer = async (orderId: string): Promise<
         drawWidth = width * (maxHeight / height);
         height = maxHeight;
       }
-      const targetWidthPx = Math.max(1, Math.round((drawWidth / 25.4) * 200));
-      const jpegBuffer = await sharp(input, { density: 300 })
-        .resize({ width: targetWidthPx, fit: 'inside', withoutEnlargement: true })
-        .flatten({ background: '#ffffff' })
-        .jpeg({ quality: 80, mozjpeg: true })
+      // Zielauflösung ~300 dpi, aber nie über die Originalauflösung hinaus vergrößern.
+      const targetWidthPx = Math.max(1, Math.round((drawWidth / 25.4) * 300));
+      // PNG-Ausgabe erhält die Transparenz und vermeidet JPEG-Verluste (Unschärfe).
+      const logoBuffer = await sharp(input, { density })
+        .resize({ width: targetWidthPx, fit: 'inside', withoutEnlargement: true, kernel: 'lanczos3' })
+        .png({ compressionLevel: 9 })
         .toBuffer();
-      doc.addImage(jpegBuffer, 'JPEG', x, y, drawWidth, height, undefined, 'FAST');
+      doc.addImage(logoBuffer, 'PNG', x, y, drawWidth, height, undefined, 'FAST');
       return height;
     };
 

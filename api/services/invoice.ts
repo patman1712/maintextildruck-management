@@ -557,7 +557,14 @@ export const generateInvoice = async (
         // PNG/JPEG bleiben in ihrer Originalauflösung. Überflüssige transparente bzw.
         // weiße Außenränder werden entfernt; das Seitenverhältnis bleibt stets erhalten.
         const prepareLogo = async (logoUrl: string, maxWidth: number, maxHeight: number) => {
-            const absolutePath = resolveLocalPath(logoUrl);
+            let absolutePath = resolveLocalPath(logoUrl);
+            // Bestehende Logos: Wurde früher das verkleinerte Thumbnail
+            // ("..._thumb.png", max. 300 px) gespeichert, wird hier automatisch die
+            // Originaldatei in voller Auflösung verwendet – sofern sie noch vorliegt.
+            if (absolutePath) {
+                const original = absolutePath.replace(/_thumb(\.(?:png|jpe?g|webp|gif))$/i, '$1');
+                if (original !== absolutePath && fs.existsSync(original)) absolutePath = original;
+            }
             if (!absolutePath || !fs.existsSync(absolutePath)) return null;
             const input = fs.readFileSync(absolutePath);
             const isSvg = /\.svg$/i.test(absolutePath) || input.subarray(0, 1024).toString('utf8').includes('<svg');

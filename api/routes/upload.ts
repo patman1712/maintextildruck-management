@@ -138,11 +138,31 @@ const generateThumbnail = async (file: Express.Multer.File) => {
         console.error('Thumbnail generation failed:', e);
     }
 
+    // Metadaten der Originaldatei ermitteln (für die Qualitätsanzeige im Shopmanager).
+    // Wichtig: Das Thumbnail dient nur der Vorschau; die Originaldatei bleibt in
+    // voller Auflösung gespeichert (kein Downscale des Originals).
+    let width: number | undefined;
+    let height: number | undefined;
+    let format: string | undefined;
+    let size: number | undefined;
+    try {
+        const stat = await fs.stat(inputPath);
+        size = stat.size;
+        const meta = await sharp(inputPath).metadata();
+        width = meta.width;
+        height = meta.height;
+        format = meta.format;
+    } catch { /* Metadaten sind optional */ }
+
     return {
         originalName,
         filename: file.filename,
         path: `/uploads/${file.filename}`,
-        thumbnail
+        thumbnail,
+        width,
+        height,
+        format,
+        size
     };
 };
 

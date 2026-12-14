@@ -7,6 +7,73 @@ import ProductEditorModal from './ProductEditorModal';
 import LegalTextEditor from './LegalTextEditor';
 import { SAMPLE_TEMPLATE } from '../template/templateEngine';
 
+// Mindestbreite (px), ab der ein Raster-Logo für den PDF-Druck ausreichend scharf ist.
+const MIN_PRINT_LOGO_WIDTH = 1000;
+
+// Zeigt die tatsächliche Qualität eines hochgeladenen Logos an
+// (Auflösung, Dateiformat, Dateigröße) und warnt, wenn sie für den PDF-Druck
+// zu gering ist. Für SVG wird auf die Vektorskalierbarkeit hingewiesen.
+const LogoQualityInfo: React.FC<{ url?: string }> = ({ url }) => {
+  const [info, setInfo] = useState<{ width?: number; height?: number; size?: number } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setInfo(null);
+    setFailed(false);
+    if (!url) return;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      setInfo((prev) => ({ ...(prev || {}), width: img.naturalWidth, height: img.naturalHeight }));
+    };
+    img.onerror = () => { if (!cancelled) setFailed(true); };
+    img.src = url;
+    fetch(url, { method: 'HEAD' })
+      .then((r) => {
+        const len = r.headers.get('content-length');
+        if (!cancelled && len) setInfo((prev) => ({ ...(prev || {}), size: Number(len) }));
+      })
+      .catch(() => { /* Größe optional */ });
+    return () => { cancelled = true; };
+  }, [url]);
+
+  if (!url || failed) return null;
+
+  const format = ((url.split('?')[0].split('#')[0].split('.').pop()) || '').toUpperCase();
+  const isSvg = format === 'SVG';
+  const resolution = isSvg
+    ? 'Vektor (skalierbar)'
+    : (info?.width && info?.height ? `${info.width} × ${info.height} px` : '…');
+  const sizeLabel = info?.size ? `${(info.size / 1024).toFixed(0)} KB` : '…';
+  const lowRes = !isSvg && !!info?.width && info.width < MIN_PRINT_LOGO_WIDTH;
+
+  return (
+    <div className="mt-3 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
+      <div className="grid grid-cols-3 gap-2 text-slate-600">
+        <div>
+          <span className="block text-slate-400">Auflösung</span>
+          <span className="font-medium text-slate-800">{resolution}</span>
+        </div>
+        <div>
+          <span className="block text-slate-400">Format</span>
+          <span className="font-medium text-slate-800">{format || '–'}</span>
+        </div>
+        <div>
+          <span className="block text-slate-400">Dateigröße</span>
+          <span className="font-medium text-slate-800">{sizeLabel}</span>
+        </div>
+      </div>
+      {lowRes && (
+        <p className="mt-2 text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+          Warnung: Diese Auflösung ist für den PDF-Druck zu gering (empfohlen mind. {MIN_PRINT_LOGO_WIDTH} px Breite).
+          Bitte ein höher aufgelöstes Logo oder eine SVG-Vektorgrafik hochladen.
+        </p>
+      )}
+    </div>
+  );
+};
+
 const ShopDashboard: React.FC = () => {
   const { shopId } = useParams<{ shopId: string }>();
   const navigate = useNavigate();
@@ -2023,8 +2090,8 @@ const ShopDashboard: React.FC = () => {
                                         Logo für E-Mails & Rechnungen (PDF)
                                     </label>
                                     <p className="text-xs text-slate-500 mb-3">
-                                        Dieses Logo wird oben links auf Rechnungen und in E-Mails angezeigt. 
-                                        (Optimal: Transparentes PNG, max. 300px breit)
+                                        Empfohlen: Transparentes PNG mit 1.500–2.000 Pixeln Breite oder SVG-Vektorgrafik.
+                                        Die Anzeigegröße wird automatisch angepasst.
                                     </p>
                                     
                                     <div className="flex items-start gap-4">
@@ -2069,12 +2136,9 @@ const ShopDashboard: React.FC = () => {
                                                             const res = await fetch('/api/upload', { method: 'POST', body: formData });
                                                             const data = await res.json();
                                                             if (data.success && data.files?.preview?.[0]) {
-                                                                const url = data.files.preview[0].thumbnail || data.files.preview[0].path;
-                                                                // IMPORTANT: We must update the state AND trigger a save immediately or ensure handleSaveGeneral picks it up
-                                                                // For now, we update state, user must click Save.
-                                                                // But wait, the user said it disappears on refresh. That means handleSaveGeneral might not include it?
-                                                                // No, handleSaveGeneral calls updateShop with the whole shop object.
-                                                                // Let's verify updateShop implementation in store.
+                                                                // Immer die Originaldatei (volle Auflösung) speichern – das
+                                                                // Thumbnail (max. 300 px) ist für PDF-Rechnungen zu unscharf.
+                                                                const url = data.files.preview[0].path;
                                                                 setShop(prev => prev ? ({ ...prev, email_logo_url: url }) : null);
                                                             }
                                                         } catch (err) { console.error(err); }
@@ -2083,6 +2147,7 @@ const ShopDashboard: React.FC = () => {
                                             </label>
                                         </div>
                                     </div>
+                                    <LogoQualityInfo url={shop.email_logo_url} />
                                 </div>
                             </div>
                         </div>
@@ -2137,9 +2202,9 @@ const ShopDashboard: React.FC = () => {
                                                     });
                                                     const data = await res.json();
                                                     if (data.success && data.files && data.files.preview && data.files.preview.length > 0) {
-                                                        const uploadedFile = data.files.preview[0];
-                                                        // Use thumbnail if available (e.g. for PDFs), otherwise path
-                                                        const logoUrl = uploadedFile.thumbnail || uploadedFile.path;
+                                                        // Immer die Originaldatei (volle Auflösung) verwenden – das
+                                                        // Thumbnail (max. 300 px) ist für den PDF-Druck zu unscharf.
+                                                        const logoUrl = data.files.preview[0].path;
                                                         setShop({ ...shop, logo_url: logoUrl });
                                                     } else {
                                                         alert('Fehler beim Hochladen.');
@@ -2155,6 +2220,7 @@ const ShopDashboard: React.FC = () => {
                                 </div>
                             </div>
                         )}
+                        <LogoQualityInfo url={shop.logo_url} />
                     </div>
                     
                     <div className="pt-6 border-t border-slate-200">

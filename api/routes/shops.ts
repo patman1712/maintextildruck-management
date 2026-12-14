@@ -832,8 +832,8 @@ router.post('/:id/contact', async (req, res) => {
       message,
       replyTo: email,
       branding: {
-        logo_url: (shop.logo_url || '').startsWith('http') ? shop.logo_url : '',
-        email_logo_url: (shop.email_logo_url || '').startsWith('http') ? shop.email_logo_url : '',
+        logo_url: shop.logo_url || '',
+        email_logo_url: shop.email_logo_url || '',
         primary_color: shop.primary_color || '',
         secondary_color: shop.secondary_color || '',
         footer_text: footerParts.join(' | '),

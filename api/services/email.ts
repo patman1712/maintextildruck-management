@@ -12,6 +12,7 @@ import {
     buildOrderDetailUrl,
     type MailType
 } from './emailTemplates.js';
+import { toAbsoluteImageUrl } from './orderImages.js';
 
 interface EmailConfig {
     smtp_host: string;
@@ -69,6 +70,17 @@ interface ShopBranding {
     footer_text: string;
 }
 
+// Shop-Logo für Mails aufbereiten: Immer die Originaldatei statt eines früher
+// gespeicherten Thumbnails ("..._thumb.png", max. 300 px) verwenden und relative
+// Pfade in absolute HTTPS-URLs umwandeln (in Mailclients zwingend erforderlich).
+// Die Anzeigegröße wird per CSS begrenzt (siehe buildLogoHtml), nicht das Original.
+const resolveEmailLogoUrl = (value?: string | null): string => {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const original = raw.replace(/_thumb(\.(?:png|jpe?g|webp|gif))(\?.*)?$/i, '$1$2');
+    return toAbsoluteImageUrl(original) || '';
+};
+
 const resolveShopBranding = (
     shopId: string | null | undefined,
     defaults: Partial<ShopBranding> & { company_name: string }
@@ -84,8 +96,10 @@ const resolveShopBranding = (
     if (shopId) {
         const shop = db.prepare('SELECT logo_url, email_logo_url, primary_color, secondary_color, name FROM shops WHERE id = ?').get(shopId) as any;
         if (shop) {
-            if (shop.logo_url?.startsWith('http')) branding.logo_url = shop.logo_url;
-            if (shop.email_logo_url?.startsWith('http')) branding.email_logo_url = shop.email_logo_url;
+            const shopLogo = resolveEmailLogoUrl(shop.logo_url);
+            if (shopLogo) branding.logo_url = shopLogo;
+            const shopEmailLogo = resolveEmailLogoUrl(shop.email_logo_url);
+            if (shopEmailLogo) branding.email_logo_url = shopEmailLogo;
             if (shop.primary_color) branding.primary_color = shop.primary_color;
             if (shop.secondary_color) branding.secondary_color = shop.secondary_color;
             if (shop.name) branding.company_name = shop.name;
@@ -346,8 +360,8 @@ export const sendShopContactMessage = async (opts: {
         customer_name: fullName,
         subject,
         year: String(new Date().getFullYear()),
-        logo_url: opts.branding?.logo_url || '',
-        email_logo_url: opts.branding?.email_logo_url || '',
+        logo_url: resolveEmailLogoUrl(opts.branding?.logo_url),
+        email_logo_url: resolveEmailLogoUrl(opts.branding?.email_logo_url),
         primary_color: opts.branding?.primary_color || '',
         secondary_color: opts.branding?.secondary_color || '',
         footer_text: opts.branding?.footer_text || '',
