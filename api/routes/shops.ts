@@ -13,6 +13,7 @@ import {
 } from '../services/shopCategoryAccess.js';
 import { readCategoryFeaturedConfig, readBlockSoldOutProductDetailsConfig, type CategoryFeaturedProductsConfig } from '../services/designFeatures.js';
 import { decorateWithStock } from '../services/stock.js';
+import { parsePickupOptions } from '../services/pickup.js';
 
 const router = Router();
 
@@ -659,7 +660,7 @@ router.get('/:id/shipping-config', (req, res) => {
         shopId = shop.id;
     }
 
-    const config = db.prepare('SELECT packaging_weight, shipping_tiers, pickup_enabled, pickup_fee FROM shop_shipping_config WHERE shop_id = ?').get(shopId) as any;
+    const config = db.prepare('SELECT packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template, pickup_options FROM shop_shipping_config WHERE shop_id = ?').get(shopId) as any;
     
     // 🚚 Eigene Versandkosten für diesen Shop? Dann keine Standardpreise verwenden.
     const shippingSettings = db.prepare('SELECT custom_shipping_enabled, free_shipping_threshold FROM shops WHERE id = ?').get(shopId) as any;
@@ -679,7 +680,7 @@ router.get('/:id/shipping-config', (req, res) => {
     }
 
     // Get global config
-    const globalConfig = db.prepare("SELECT shipping_tiers, packaging_weight, pickup_enabled, pickup_fee, pickup_email_template FROM global_shipping_config WHERE id = 'main'").get() as any;
+    const globalConfig = db.prepare("SELECT shipping_tiers, packaging_weight, pickup_enabled, pickup_fee, pickup_email_template, pickup_options FROM global_shipping_config WHERE id = 'main'").get() as any;
     let globalTiers = [];
     if (globalConfig && globalConfig.shipping_tiers) {
         try {
@@ -718,13 +719,25 @@ router.get('/:id/shipping-config', (req, res) => {
         pickupFee = Number(globalConfig.pickup_fee || 0);
     }
 
+    // Individuelle Abhol-/Übergabeoptionen: Shop hat Vorrang, sonst (sofern keine
+    // eigenen Versandkosten) die globalen Optionen. Bestandsdaten werden aus den
+    // alten Einzelfeldern synthetisiert.
+    const shopPickupOptions = parsePickupOptions(config || {});
+    const globalPickupOptions = parsePickupOptions(globalConfig || {});
+    const pickupOptions = shopPickupOptions.length > 0
+        ? shopPickupOptions
+        : (customShippingEnabled ? [] : globalPickupOptions);
+    const anyOptionEnabled = pickupOptions.some(o => o.enabled);
+    const firstEnabledOption = pickupOptions.find(o => o.enabled);
+
     res.json({ 
         success: true, 
         data: {
             packaging_weight: packagingWeight,
             shipping_tiers: finalTiers,
-            pickup_enabled: pickupEnabled,
-            pickup_fee: pickupFee,
+            pickup_enabled: pickupEnabled || anyOptionEnabled,
+            pickup_fee: firstEnabledOption ? firstEnabledOption.fee : pickupFee,
+            pickup_options: pickupOptions,
             custom_shipping_enabled: customShippingEnabled,
             free_shipping_threshold: freeShippingThreshold
         } 

@@ -14,6 +14,7 @@ import { generateInvoice } from '../services/invoice.js';
 import { hashCategoryPassword } from '../services/shopCategoryAccess.js';
 import { normalizeDesignFeatures } from '../services/designFeatures.js';
 import { decorateWithStock } from '../services/stock.js';
+import { normalizePickupOptions, parsePickupOptions } from '../services/pickup.js';
 import {
   STANDARD_TEMPLATE_ENTRY,
   STANDARD_TEMPLATE_CSS,
@@ -1634,6 +1635,9 @@ router.get('/:shopId/shipping-config', (req, res) => {
             config.shipping_tiers = [];
         }
     }
+    // Individuelle Abhol-/Übergabeoptionen als Array zurückgeben
+    // (bei Bestandsdaten aus den alten Einzelfeldern synthetisiert).
+    config && (config.pickup_options = parsePickupOptions(config));
 
     res.json({ success: true, data: config || null });
   } catch (error: any) {
@@ -1644,11 +1648,22 @@ router.get('/:shopId/shipping-config', (req, res) => {
 router.post('/:shopId/shipping-config', (req, res) => {
   try {
     const { shopId } = req.params;
-    const { dhl_user, dhl_signature, dhl_ekp, dhl_api_key, dhl_sandbox, dhl_participation, sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country, packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template } = req.body;
+    const { dhl_user, dhl_signature, dhl_ekp, dhl_api_key, dhl_sandbox, dhl_participation, sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country, packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template, pickup_options } = req.body;
+
+    // Optionsliste normalisieren und die Legacy-Felder daraus ableiten,
+    // damit Checkout/Mail auch ohne Optionen-Unterstützung weiter funktionieren.
+    const options = normalizePickupOptions(pickup_options);
+    const anyEnabled = options.some(o => o.enabled);
+    const firstEnabled = options.find(o => o.enabled);
+    const legacyEnabled = options.length > 0 ? anyEnabled : !!pickup_enabled;
+    const legacyFee = options.length > 0 ? (firstEnabled ? firstEnabled.fee : 0)
+      : (typeof pickup_fee === 'number' || (pickup_fee && String(pickup_fee).trim() !== '') ? Number(pickup_fee) : 0);
+    const legacyTemplate = options.length > 0 ? (firstEnabled?.email_template || null)
+      : (pickup_email_template ? String(pickup_email_template).trim() : null);
 
     db.prepare(`
-      INSERT INTO shop_shipping_config (shop_id, dhl_user, dhl_signature, dhl_ekp, dhl_api_key, dhl_sandbox, dhl_participation, sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country, packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO shop_shipping_config (shop_id, dhl_user, dhl_signature, dhl_ekp, dhl_api_key, dhl_sandbox, dhl_participation, sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country, packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template, pickup_options)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(shop_id) DO UPDATE SET
         dhl_user = excluded.dhl_user,
         dhl_signature = excluded.dhl_signature,
@@ -1666,7 +1681,8 @@ router.post('/:shopId/shipping-config', (req, res) => {
         shipping_tiers = excluded.shipping_tiers,
         pickup_enabled = excluded.pickup_enabled,
         pickup_fee = excluded.pickup_fee,
-        pickup_email_template = excluded.pickup_email_template
+        pickup_email_template = excluded.pickup_email_template,
+        pickup_options = excluded.pickup_options
     `).run(
         shopId, 
         dhl_user, 
@@ -1683,9 +1699,10 @@ router.post('/:shopId/shipping-config', (req, res) => {
         sender_country, 
         packaging_weight || 0,
         shipping_tiers ? JSON.stringify(shipping_tiers) : '[]',
-        pickup_enabled ? 1 : 0,
-        typeof pickup_fee === 'number' || (pickup_fee && String(pickup_fee).trim() !== '') ? Number(pickup_fee) : 0,
-        pickup_email_template ? String(pickup_email_template).trim() : null
+        legacyEnabled ? 1 : 0,
+        legacyFee,
+        legacyTemplate,
+        options.length > 0 ? JSON.stringify(options) : null
     );
 
     res.json({ success: true });
@@ -1705,6 +1722,7 @@ router.get('/shipping/global-config', (req, res) => {
       try { config.shipping_tiers = JSON.parse(config.shipping_tiers); }
       catch (e) { config.shipping_tiers = []; }
     }
+    config && (config.pickup_options = parsePickupOptions(config));
     res.json({ success: true, data: config || {} });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -1712,9 +1730,17 @@ router.get('/shipping/global-config', (req, res) => {
 });
 router.post('/shipping/global-config', (req, res) => {
   try {
-    const { dhl_user, dhl_signature, dhl_ekp, dhl_api_key, dhl_sandbox, dhl_participation, sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country, packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template } = req.body;
+    const { dhl_user, dhl_signature, dhl_ekp, dhl_api_key, dhl_sandbox, dhl_participation, sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country, packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template, pickup_options } = req.body;
+    const options = normalizePickupOptions(pickup_options);
+    const anyEnabled = options.some(o => o.enabled);
+    const firstEnabled = options.find(o => o.enabled);
+    const legacyEnabled = options.length > 0 ? anyEnabled : !!pickup_enabled;
+    const legacyFee = options.length > 0 ? (firstEnabled ? firstEnabled.fee : 0)
+      : (typeof pickup_fee === 'number' || (pickup_fee && String(pickup_fee).trim() !== '') ? Number(pickup_fee) : 0);
+    const legacyTemplate = options.length > 0 ? (firstEnabled?.email_template || null)
+      : (pickup_email_template ? String(pickup_email_template).trim() : null);
     db.prepare(`
-      INSERT INTO global_shipping_config (id, dhl_user, dhl_signature, dhl_ekp, dhl_api_key, dhl_sandbox, dhl_participation, sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country, packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template)
+      INSERT INTO global_shipping_config (id, dhl_user, dhl_signature, dhl_ekp, dhl_api_key, dhl_sandbox, dhl_participation, sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country, packaging_weight, shipping_tiers, pickup_enabled, pickup_fee, pickup_email_template, pickup_options)
       VALUES ('main', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         dhl_user = excluded.dhl_user,
@@ -1733,16 +1759,18 @@ router.post('/shipping/global-config', (req, res) => {
         shipping_tiers = excluded.shipping_tiers,
         pickup_enabled = excluded.pickup_enabled,
         pickup_fee = excluded.pickup_fee,
-        pickup_email_template = excluded.pickup_email_template
+        pickup_email_template = excluded.pickup_email_template,
+        pickup_options = excluded.pickup_options
     `).run(
       dhl_user, dhl_signature, dhl_ekp, dhl_api_key,
       dhl_sandbox ? 1 : 0, dhl_participation,
       sender_name, sender_street, sender_house_number, sender_zip, sender_city, sender_country,
       packaging_weight || 0,
       shipping_tiers ? JSON.stringify(shipping_tiers) : '[]',
-      pickup_enabled ? 1 : 0,
-      typeof pickup_fee === 'number' || (pickup_fee && String(pickup_fee).trim() !== '') ? Number(pickup_fee) : 0,
-      pickup_email_template ? String(pickup_email_template).trim() : null
+      legacyEnabled ? 1 : 0,
+      legacyFee,
+      legacyTemplate,
+      options.length > 0 ? JSON.stringify(options) : null
     );
     res.json({ success: true });
   } catch (error: any) {

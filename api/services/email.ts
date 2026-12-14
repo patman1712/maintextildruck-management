@@ -13,6 +13,7 @@ import {
     type MailType
 } from './emailTemplates.js';
 import { toAbsoluteImageUrl } from './orderImages.js';
+import { parsePickupOptions, type PickupOption } from './pickup.js';
 
 interface EmailConfig {
     smtp_host: string;
@@ -995,17 +996,40 @@ const renderPickupTemplate = (template: string | null | undefined, vars: Record<
     return text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => vars[key] || '');
 };
 
-const loadPickupTemplate = (shopId: string | null | undefined, fallback: string): string => {
-    let templateRaw: string | null = null;
+// Ermittelt die für eine Bestellung maßgebliche Abhol-/Übergabeoption:
+// bevorzugt die vom Kunden gewählte Option (pickup_option_id), sonst die erste
+// aktivierte Option des Shops und als letztes die globale Standardoption.
+const resolvePickupOption = (order: any): PickupOption | null => {
+    const shopCfg = order?.shop_id
+        ? db.prepare('SELECT pickup_options, pickup_enabled, pickup_fee, pickup_email_template FROM shop_shipping_config WHERE shop_id = ?').get(order.shop_id)
+        : null;
+    const shopOptions = parsePickupOptions(shopCfg || {});
+    let option = order?.pickup_option_id ? shopOptions.find(o => o.id === order.pickup_option_id) : undefined;
+    if (!option) option = shopOptions.find(o => o.enabled) || shopOptions[0];
+    if (!option) {
+        const gCfg = db.prepare("SELECT pickup_options, pickup_enabled, pickup_fee, pickup_email_template FROM global_shipping_config WHERE id = 'main'").get();
+        const gOptions = parsePickupOptions(gCfg || {});
+        option = gOptions.find(o => o.enabled) || gOptions[0];
+    }
+    return option || null;
+};
+
+const loadPickupTemplate = (shopId: string | null | undefined, fallback: string, optionId?: string | null): string => {
+    // 1. Gewählte/erste Shop-Option
     if (shopId) {
-        const shopCfg = db.prepare('SELECT pickup_email_template FROM shop_shipping_config WHERE shop_id = ?').get(shopId) as any;
-        templateRaw = shopCfg?.pickup_email_template || null;
+        const shopCfg = db.prepare('SELECT pickup_options, pickup_enabled, pickup_fee, pickup_email_template FROM shop_shipping_config WHERE shop_id = ?').get(shopId) as any;
+        const options = parsePickupOptions(shopCfg || {});
+        const chosen = optionId ? options.find(o => o.id === optionId) : undefined;
+        const tpl = (chosen?.email_template || '').trim()
+            || options.map(o => o.email_template).find(t => t && t.trim())
+            || (shopCfg?.pickup_email_template || '');
+        if (tpl && tpl.trim()) return tpl.trim();
     }
-    if (!templateRaw) {
-        const gCfg = db.prepare("SELECT pickup_email_template FROM global_shipping_config WHERE id = 'main'").get() as any;
-        templateRaw = gCfg?.pickup_email_template || null;
-    }
-    return templateRaw || fallback;
+    // 2. Globale Option / globales Einzelfeld
+    const gCfg = db.prepare("SELECT pickup_options, pickup_enabled, pickup_fee, pickup_email_template FROM global_shipping_config WHERE id = 'main'").get() as any;
+    const gOptions = parsePickupOptions(gCfg || {});
+    const globalTpl = gOptions.map(o => o.email_template).find(t => t && t.trim()) || (gCfg?.pickup_email_template || '');
+    return (globalTpl && globalTpl.trim()) ? globalTpl.trim() : fallback;
 };
 
 const paragraphsFromText = (text: string): string =>
@@ -1026,7 +1050,9 @@ export const sendPickupConfirmation = async (orderId: string) => {
         const branding = resolveShopBranding(order.shop_id, { company_name: config.sender_name, primary_color: '#0f172a', secondary_color: '#334155' });
         const orderNumber = String(order.order_number || order.id);
 
-        const templateRaw = loadPickupTemplate(order.shop_id, PICKUP_DEFAULT_CONFIRMATION_TEXT);
+        const option = resolvePickupOption(order);
+        const optionLabel = option?.label?.trim() || 'Abholung Packstation';
+        const templateRaw = loadPickupTemplate(order.shop_id, PICKUP_DEFAULT_CONFIRMATION_TEXT, order.pickup_option_id);
         const renderedText = renderPickupTemplate(templateRaw, {
             order_number: orderNumber,
             customer_name: order.customer_name || 'Kunde',
@@ -1035,7 +1061,7 @@ export const sendPickupConfirmation = async (orderId: string) => {
             pickup_compartment: order.pickup_compartment || ''
         });
 
-        const subject = `Bestellbestätigung #${orderNumber} – Abholung Packstation`;
+        const subject = `Bestellbestätigung #${orderNumber} – ${optionLabel}`;
         const vars = {
             shop_name: branding.company_name,
             customer_name: order.customer_name || '',
@@ -1075,7 +1101,7 @@ export const sendPickupConfirmation = async (orderId: string) => {
                 branding,
                 title: 'Abholung',
                 maxWidth: 620,
-                headerHtml: gradientHeader(branding, { kicker: 'Packstation Abholung', title: 'Bestellung eingegangen', right: `#${orderNumber}` }),
+                headerHtml: gradientHeader(branding, { kicker: optionLabel, title: 'Bestellung eingegangen', right: `#${orderNumber}` }),
                 bodyHtml: `${centeredLogo(branding)}${content}`
             })
         });

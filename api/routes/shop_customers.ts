@@ -13,6 +13,7 @@ import { withResolvedItemImages } from '../services/orderImages.js';
 import { buildOrderSuccessPayload } from '../services/orderSuccess.js';
 import { canAccessAssignmentCategories, categoryAccessFromRequest } from '../services/shopCategoryAccess.js';
 import { checkAssignmentAvailability, getAssignmentStock, decorateWithStock, clampQty } from '../services/stock.js';
+import { pickPickupOption } from '../services/pickup.js';
 
 const router = Router();
 
@@ -35,6 +36,20 @@ const resolveBankDetails = (shopId: string | null): { bank_name: string; bank_ib
         }
     }
     return bank;
+};
+
+// Anzeigename der gewählten Abhol-/Übergabeoption (für die Bestellabschlussseite).
+const resolvePickupLabel = (order: any): string => {
+    try {
+        const shopCfg = order?.shop_id
+            ? db.prepare('SELECT pickup_options, pickup_enabled, pickup_fee, pickup_email_template FROM shop_shipping_config WHERE shop_id = ?').get(order.shop_id)
+            : null;
+        const globalCfg = db.prepare("SELECT pickup_options, pickup_enabled, pickup_fee, pickup_email_template FROM global_shipping_config WHERE id = 'main'").get();
+        const option = pickPickupOption(shopCfg, globalCfg, order?.pickup_option_id);
+        return option?.label?.trim() || '';
+    } catch {
+        return '';
+    }
 };
 
 // Erzeugt einen kryptografisch zufälligen, nicht erratbaren Zugriffsschlüssel
@@ -62,6 +77,7 @@ router.get('/order-success/:token', async (req, res) => {
       bank: resolveBankDetails(order.shop_id || null),
       // Nur wenn die Bestellbestätigung nachweislich versendet wurde.
       emailSent: !!order.confirmation_email_sent_at,
+      pickupLabel: resolvePickupLabel(order),
     });
 
     // Personenbezogene Bestelldaten dürfen nicht zwischengespeichert werden.
@@ -1051,6 +1067,7 @@ router.post('/:shopId/orders', async (req, res) => {
       totalAmount,
       shippingCosts,
       shipping_method,
+      pickupOptionId,
       voucherCode,
       agbAccepted,
       categoryAccess
@@ -1182,6 +1199,7 @@ router.post('/:shopId/orders', async (req, res) => {
       const initialStatus = isPaid ? 'active' : 'pending_payment';
       const finalShippingMethod = isPickup ? 'pickup' : (String(shipping_method || 'dhl').trim() || 'dhl');
       const finalPickupStatus = isPickup ? 'pending' : null;
+      const finalPickupOptionId = isPickup && pickupOptionId ? String(pickupOptionId) : null;
 
       db.prepare(`
         INSERT INTO orders (
@@ -1189,10 +1207,10 @@ router.post('/:shopId/orders', async (req, res) => {
           customer_name, customer_email, customer_phone, customer_address,
           order_number, total_amount, shipping_costs, payment_method,
           payment_status, transaction_id,
-          status, deadline, shipping_method, pickup_status,
+          status, deadline, shipping_method, pickup_status, pickup_option_id,
           voucher_code, discount_amount,
           agb_accepted_at, agb_version, success_token
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         orderId,
         `Shop Bestellung ${orderNumber}`,
@@ -1214,6 +1232,7 @@ router.post('/:shopId/orders', async (req, res) => {
         new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
         finalShippingMethod,
         finalPickupStatus,
+        finalPickupOptionId,
         appliedVoucherCode,
         discountAmount,
         agbAcceptedAt,

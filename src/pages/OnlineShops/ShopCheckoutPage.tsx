@@ -28,7 +28,7 @@ const ShopCheckoutPage: React.FC = () => {
   const [shippingConfig, setShippingConfig] = useState<any>(null);
   const [shippingCost, setShippingCost] = useState(5.95);
   const [paypalConfig, setPaypalConfig] = useState<{ clientId: string, mode: string } | null>(null);
-  const [selectedShippingMethod, setSelectedShippingMethod] = useState<'dhl' | 'pickup'>('dhl');
+  const [selectedShippingMethod, setSelectedShippingMethod] = useState<string>('dhl');
 
   const [voucherInput, setVoucherInput] = useState('');
   const [voucherChecking, setVoucherChecking] = useState(false);
@@ -57,6 +57,13 @@ const ShopCheckoutPage: React.FC = () => {
   const freeShippingReached = freeShippingThreshold !== null && netSubtotal >= freeShippingThreshold;
   const freeShippingRemaining = freeShippingThreshold !== null && !freeShippingReached ? freeShippingThreshold - netSubtotal : null;
 
+  // Individuelle Abhol-/Übergabeoptionen des Shops (nur aktivierte).
+  const pickupOptions: any[] = Array.isArray(shippingConfig?.pickup_options)
+    ? shippingConfig.pickup_options.filter((o: any) => o && o.enabled)
+    : [];
+  const isPickupSelected = selectedShippingMethod !== 'dhl';
+  const selectedPickupOption = isPickupSelected ? pickupOptions.find((o: any) => o.id === selectedShippingMethod) : undefined;
+
   useEffect(() => {
     // Fetch PayPal Config (shop-eigener Account, sonst globaler Standard)
     if (!shop?.id) return;
@@ -84,9 +91,10 @@ const ShopCheckoutPage: React.FC = () => {
   }, [shop?.id]);
 
   useEffect(() => {
-    if (selectedShippingMethod === 'pickup') {
-        const fee = parseFloat(shippingConfig?.pickup_fee || 0);
-        setShippingCost(isNaN(fee) ? 0 : fee);
+    if (isPickupSelected) {
+        // Gebühr der gewählten individuellen Abhol-/Übergabeoption (0 = kostenlos).
+        const fee = selectedPickupOption ? Number(selectedPickupOption.fee) || 0 : 0;
+        setShippingCost(fee);
         return;
     }
     // 🚚 Versandkostenfrei ab X € (bezogen auf den Warenwert nach Gutscheinabzug)
@@ -225,7 +233,6 @@ const ShopCheckoutPage: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState('PayPal');
   const isGuest = !currentCustomer;
   const isEmailValid = !isGuest || /^\S+@\S+\.\S+$/.test(address.email);
-  const isPickupSelected = selectedShippingMethod === 'pickup';
   // WICHTIG: Adress-Pflichtfelder IMMER - auch bei Pickup! Das sind die Rechnungsadressendaten!
   const canProceedFromAddress =
     !!address.firstName &&
@@ -266,7 +273,8 @@ const ShopCheckoutPage: React.FC = () => {
           transactionId,
           totalAmount: total,
           shippingCosts: shipping,
-          shipping_method: selectedShippingMethod,
+          shipping_method: isPickupSelected ? 'pickup' : 'dhl',
+          pickupOptionId: isPickupSelected ? (selectedPickupOption?.id || null) : null,
           voucherCode: voucher?.code || null,
           categoryAccess: getCategoryAccess(shop.id),
           agbAccepted: true
@@ -410,27 +418,34 @@ const ShopCheckoutPage: React.FC = () => {
                         <div className="text-xs text-slate-500 font-medium mt-1">Wir liefern deine Bestellung bequem nach Hause.</div>
                       </div>
                     </label>
-                    <label className={`flex items-start p-5 border-2 rounded-2xl cursor-pointer transition-all group ${selectedShippingMethod === 'pickup' ? 'border-orange-500 bg-orange-50/40' : 'border-slate-100 hover:border-orange-100 hover:bg-orange-50/20'}`}>
-                      <input 
-                          type="radio" 
-                          name="shipping_method" 
-                          className="w-5 h-5 text-orange-600 mt-0.5" 
-                          checked={selectedShippingMethod === 'pickup'} 
-                          onChange={() => setSelectedShippingMethod('pickup')} 
-                      />
-                      <div className="ml-4 flex-1">
-                        <div className="font-black uppercase italic tracking-tighter text-slate-800 flex items-center">
-                          <MapPin size={16} className="mr-2 text-orange-600" /> Abholung Packstation Main Textildruck
-                        </div>
-                        <div className="text-xs text-slate-500 font-medium mt-1">Du holst deine Bestellung persönlich bei uns ab. Du erhältst einen Code + Fachnummer, sobald sie fertig ist.</div>
-                        {parseFloat(shippingConfig?.pickup_fee || 0) > 0 && (
-                          <div className="text-xs font-bold text-orange-700 mt-2">Abholgebühr: {parseFloat(shippingConfig.pickup_fee).toFixed(2).replace('.', ',')} €</div>
-                        )}
-                        {parseFloat(shippingConfig?.pickup_fee || 0) === 0 && (
-                          <div className="text-xs font-bold text-green-700 mt-2">Kostenlose Abholung</div>
-                        )}
-                      </div>
-                    </label>
+                    {pickupOptions.map((option: any) => {
+                      const optionFee = Number(option.fee) || 0;
+                      const isSelected = selectedShippingMethod === option.id;
+                      return (
+                        <label key={option.id} className={`flex items-start p-5 border-2 rounded-2xl cursor-pointer transition-all group ${isSelected ? 'border-orange-500 bg-orange-50/40' : 'border-slate-100 hover:border-orange-100 hover:bg-orange-50/20'}`}>
+                          <input
+                              type="radio"
+                              name="shipping_method"
+                              className="w-5 h-5 text-orange-600 mt-0.5"
+                              checked={isSelected}
+                              onChange={() => setSelectedShippingMethod(option.id)}
+                          />
+                          <div className="ml-4 flex-1">
+                            <div className="font-black uppercase italic tracking-tighter text-slate-800 flex items-center">
+                              <MapPin size={16} className="mr-2 text-orange-600" /> {option.label || 'Abholung / Übergabe'}
+                            </div>
+                            {option.description && (
+                              <div className="text-xs text-slate-500 font-medium mt-1">{option.description}</div>
+                            )}
+                            {optionFee > 0 ? (
+                              <div className="text-xs font-bold text-orange-700 mt-2">Gebühr: {optionFee.toFixed(2).replace('.', ',')} €</div>
+                            ) : (
+                              <div className="text-xs font-bold text-green-700 mt-2">Kostenlos</div>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -464,11 +479,13 @@ const ShopCheckoutPage: React.FC = () => {
                   <div className="col-span-full">
                     <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 text-sm">
                       <div className="font-bold text-orange-800 flex items-center mb-2">
-                        <MapPin size={14} className="mr-2" /> Abholung Packstation Main Textildruck
+                        <MapPin size={14} className="mr-2" /> {selectedPickupOption?.label || 'Abholung / Übergabe'}
                       </div>
                       <div className="text-orange-700 text-xs leading-relaxed">
                         <strong>Hinweis:</strong> Die oben angegebenen Adressdaten dienen ausschließlich als <strong>Rechnungsadresse</strong> und werden auf deiner Rechnung abgebildet.<br />
-                        Die Lieferung erfolgt <strong>nicht!</strong> Du holst deine Bestellung persönlich bei uns ab. Du erhältst bald eine E-Mail mit Abholcode + Fachnummer, sobald sie fertig ist.
+                        {selectedPickupOption?.description
+                          ? selectedPickupOption.description
+                          : 'Die Lieferung erfolgt nicht! Du holst deine Bestellung persönlich bei uns ab. Du erhältst bald eine E-Mail mit Abholcode + Fachnummer, sobald sie fertig ist.'}
                       </div>
                     </div>
                   </div>

@@ -131,7 +131,8 @@ const ShopDashboard: React.FC = () => {
     shipping_tiers: [],
     pickup_enabled: false,
     pickup_fee: 0,
-    pickup_email_template: ''
+    pickup_email_template: '',
+    pickup_options: []
   });
   const [isSavingShipping, setIsSavingShipping] = useState(false);
 
@@ -3689,87 +3690,143 @@ const ShopDashboard: React.FC = () => {
                         </div>
                     </div>
 
-                    {/* Pickup / Abholung Packstation */}
+                    {/* Pickup / individuelle Abhol- & Übergabemöglichkeiten */}
                     <div className="pt-8 mt-8 border-t border-slate-200">
                         <div className="flex items-center justify-between mb-6">
                             <div>
                                 <h3 className="font-bold text-lg text-slate-800 flex items-center">
                                     <MapPin size={20} className="mr-2 text-orange-600" />
-                                    Abholung Packstation Main Textildruck
+                                    Abhol- & Übergabemöglichkeiten
                                 </h3>
                                 <p className="text-sm text-slate-500 mt-1">
-                                    Aktiviere die Abholoption für Kunden im Checkout und konfiguriere die Bestätigungsmail.
+                                    Lege individuelle Optionen an, die Kunden im Checkout zusätzlich zu DHL wählen können. Pro Option: Bezeichnung, Beschreibung, Gebühr und Mailtext.
                                 </p>
                             </div>
                         </div>
 
-                        <div className="bg-orange-50 border border-orange-200 rounded-lg p-4 mb-6">
-                            <div className="flex items-start mb-2">
-                                <input 
-                                    type="checkbox" 
-                                    id="pickup_enabled"
-                                    className="h-5 w-5 text-orange-600 rounded border-orange-300 focus:ring-orange-500 mt-0.5"
-                                    checked={!!shippingConfig.pickup_enabled}
-                                    onChange={(e) => setShippingConfig({ ...shippingConfig, pickup_enabled: e.target.checked })}
-                                />
-                                <label htmlFor="pickup_enabled" className="ml-3 block font-bold text-orange-900">
-                                    Abholung Packstation im Shop aktivieren
-                                </label>
-                            </div>
-                            <p className="text-xs text-orange-700 ml-8">
-                                Kunden können dann im Checkout zwischen DHL Versand und persönlicher Abholung wählen.
-                            </p>
-                        </div>
+                        {(() => {
+                            const opts: any[] = Array.isArray(shippingConfig.pickup_options) ? shippingConfig.pickup_options : [];
+                            const setOpts = (next: any[]) => setShippingConfig({ ...shippingConfig, pickup_options: next, pickup_enabled: next.some((o: any) => o.enabled) });
+                            const update = (idx: number, patch: any) => setOpts(opts.map((o: any, i: number) => i === idx ? { ...o, ...patch } : o));
+                            return (
+                                <div className="space-y-4">
+                                    {opts.length === 0 && (
+                                        <div className="text-sm text-slate-500 bg-slate-50 border border-dashed border-slate-300 rounded-lg p-6 text-center">
+                                            Noch keine Abhol-/Übergabemöglichkeit angelegt. Klicke unten auf „Möglichkeit hinzufügen“.
+                                        </div>
+                                    )}
+                                    {opts.map((opt: any, idx: number) => (
+                                        <div key={opt.id || idx} className={`border rounded-xl p-4 space-y-4 ${opt.enabled ? 'border-orange-300 bg-orange-50/40' : 'border-slate-200 bg-white'}`}>
+                                            <div className="flex items-center justify-between">
+                                                <label className="flex items-center gap-3 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="h-5 w-5 text-orange-600 rounded border-orange-300 focus:ring-orange-500"
+                                                        checked={!!opt.enabled}
+                                                        onChange={(e) => update(idx, { enabled: e.target.checked })}
+                                                    />
+                                                    <span className={`font-bold text-xs uppercase tracking-widest ${opt.enabled ? 'text-green-700' : 'text-slate-400'}`}>
+                                                        {opt.enabled ? 'Aktiv' : 'Inaktiv'}
+                                                    </span>
+                                                </label>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setOpts(opts.filter((_: any, i: number) => i !== idx))}
+                                                    className="text-xs font-bold text-red-600 hover:text-red-800 flex items-center"
+                                                >
+                                                    <Trash2 size={14} className="mr-1" /> Entfernen
+                                                </button>
+                                            </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            <div>
-                                <label className="block text-sm font-bold text-slate-700 mb-1">
-                                    Abholgebühr (€) <span className="text-slate-400 font-normal text-xs">(statt Versandkosten)</span>
-                                </label>
-                                <input 
-                                    type="number" 
-                                    step="0.01"
-                                    min="0"
-                                    className="w-full border border-slate-300 rounded-lg p-2 font-bold text-lg"
-                                    value={shippingConfig.pickup_fee || 0}
-                                    onChange={(e) => setShippingConfig({ ...shippingConfig, pickup_fee: parseFloat(e.target.value) || 0 })}
-                                    placeholder="0.00"
-                                    disabled={!shippingConfig.pickup_enabled}
-                                />
-                                <p className="text-xs text-slate-500 mt-1">
-                                    Gib 0.00 ein für kostenlose Abholung.
-                                </p>
-                            </div>
-                            <div className="flex items-end space-x-2">
-                                <div className="flex-1">
-                                    <label className="block text-sm font-bold text-slate-700 mb-1">
-                                        Status
-                                    </label>
-                                    <div className={`px-3 py-2 rounded-lg font-bold text-xs uppercase tracking-widest ${shippingConfig.pickup_enabled ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-500'}`}>
-                                        {shippingConfig.pickup_enabled ? 'AKTIV' : 'NICHT AKTIV'}
-                                    </div>
+                                            <div>
+                                                <label className="block text-sm font-bold text-slate-700 mb-1">Bezeichnung</label>
+                                                <input
+                                                    type="text"
+                                                    className="w-full border border-slate-300 rounded-lg p-2"
+                                                    value={opt.label || ''}
+                                                    onChange={(e) => update(idx, { label: e.target.value })}
+                                                    placeholder="z. B. Abholung Packstation Main Textildruck"
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="block text-sm font-bold text-slate-700 mb-1">
+                                                    Beschreibung <span className="text-slate-400 font-normal text-xs">(im Checkout sichtbar)</span>
+                                                </label>
+                                                <textarea
+                                                    className="w-full border border-slate-300 rounded-lg p-2 text-sm min-h-[60px]"
+                                                    value={opt.description || ''}
+                                                    onChange={(e) => update(idx, { description: e.target.value })}
+                                                    placeholder="z. B. Du holst deine Bestellung persönlich bei uns ab. Du erhältst einen Code + Fachnummer, sobald sie fertig ist."
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="block text-sm font-bold text-slate-700 mb-1">
+                                                    Gebühr (€) <span className="text-slate-400 font-normal text-xs">(statt Versandkosten)</span>
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    className="w-full md:w-1/2 border border-slate-300 rounded-lg p-2 font-bold"
+                                                    value={opt.fee ?? 0}
+                                                    onChange={(e) => update(idx, { fee: parseFloat(e.target.value) || 0 })}
+                                                    placeholder="0.00"
+                                                />
+                                                <p className="text-xs text-slate-500 mt-1">0.00 = kostenlos. Bei einem Wert &gt; 0 wird die Gebühr im Checkout berechnet.</p>
+                                            </div>
+
+                                            <div>
+                                                <label className="block text-sm font-bold text-slate-700 mb-2">
+                                                    Text für die Bestätigungsmail
+                                                </label>
+                                                <p className="text-xs text-slate-500 mb-2">
+                                                    Dieser Text wird sofort nach der Bestellung an den Kunden gesendet. Verwende folgende Platzhalter:
+                                                    <code className="ml-2 px-2 py-0.5 bg-slate-100 rounded text-[10px] font-mono">{'{{order_number}}'} {'{{customer_name}}'} {'{{shop_name}}'}</code>
+                                                </p>
+                                                <textarea
+                                                    className="w-full border border-slate-300 rounded-lg p-3 min-h-[140px] font-mono text-sm"
+                                                    value={opt.email_template || ''}
+                                                    onChange={(e) => update(idx, { email_template: e.target.value })}
+                                                    placeholder={`Hallo {{customer_name}},\n\nVielen Dank für deine Bestellung ({{order_number}}) bei {{shop_name}}!\n\n...`}
+                                                />
+                                                <p className="text-xs text-slate-400 mt-2 italic">Bleibt das Feld leer, wird der globale Standardtext verwendet.</p>
+                                            </div>
+                                        </div>
+                                    ))}
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setOpts([...opts, {
+                                            id: `pickup-${Date.now().toString(36)}-${opts.length}`,
+                                            label: 'Abholung Packstation Main Textildruck',
+                                            description: 'Du holst deine Bestellung persönlich bei uns ab. Du erhältst einen Code + Fachnummer, sobald deine Bestellung fertig ist.',
+                                            fee: 0,
+                                            email_template: '',
+                                            enabled: true,
+                                        }])}
+                                        className="w-full border-2 border-dashed border-orange-300 text-orange-700 font-bold rounded-xl p-3 hover:bg-orange-50 transition-colors flex items-center justify-center"
+                                    >
+                                        <Plus size={18} className="mr-2" /> Möglichkeit hinzufügen
+                                    </button>
                                 </div>
-                            </div>
-                        </div>
+                            );
+                        })()}
 
                         <div className="mt-6">
-                            <label className="block text-sm font-bold text-slate-700 mb-2">
-                                Text für die erste Bestätigungsmail (Abholung)
+                            <label className="block text-sm font-bold text-slate-700 mb-1">
+                                Globaler Standardtext für die Bestätigungsmail (optional)
                             </label>
                             <p className="text-xs text-slate-500 mb-2">
-                                Dieser Text wird sofort nach der Bestellung an den Kunden gesendet. Verwende folgende Platzhalter:
-                                <code className="ml-2 px-2 py-0.5 bg-slate-100 rounded text-[10px] font-mono">{'{{order_number}}'} {'{{customer_name}}'} {'{{shop_name}}'}</code>
+                                Wird verwendet, wenn bei einer Option kein eigener Mailtext hinterlegt ist.
                             </p>
                             <textarea
-                                className="w-full border border-slate-300 rounded-lg p-3 min-h-[180px] font-mono text-sm"
+                                className="w-full border border-slate-300 rounded-lg p-3 min-h-[120px] font-mono text-sm"
                                 value={shippingConfig.pickup_email_template || ''}
                                 onChange={(e) => setShippingConfig({ ...shippingConfig, pickup_email_template: e.target.value })}
-                                disabled={!shippingConfig.pickup_enabled}
-                                placeholder={`Hallo {{customer_name}},\n\nVielen Dank für deine Bestellung ({{order_number}}) bei {{shop_name}}!\n\nDu hast die Abholung an unserer Packstation gewählt. Wir melden uns in Kürze per E-Mail bei dir, sobald deine Bestellung fertig ist und du sie abholen kannst. Du erhältst dann einen persönlichen Abholcode und die Fachnummer.\n\nFreundliche Grüße,\nDein Team von {{shop_name}}`}
+                                placeholder={`Hallo {{customer_name}},\n\nVielen Dank für deine Bestellung ({{order_number}}) bei {{shop_name}}!`}
                             />
-                            <p className="text-xs text-slate-400 mt-2 italic">
-                                Bleibt das Feld leer, wird der globale Standardtext verwendet.
-                            </p>
                         </div>
                     </div>
                 </div>

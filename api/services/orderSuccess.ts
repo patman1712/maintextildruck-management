@@ -87,7 +87,7 @@ export interface OrderSuccessPayload {
 export function buildOrderSuccessPayload(
   order: any,
   items: any[],
-  options: { bank?: OrderSuccessBankDetails | null; emailSent?: boolean } = {}
+  options: { bank?: OrderSuccessBankDetails | null; emailSent?: boolean; pickupLabel?: string | null } = {}
 ): OrderSuccessPayload {
   const list = Array.isArray(items) ? items : [];
 
@@ -126,6 +126,7 @@ export function buildOrderSuccessPayload(
   const paymentRaw = String(order?.payment_status || '').trim();
   const paymentState = paymentStateOf(paymentRaw);
   const isPickup = String(order?.shipping_method || '').trim().toLowerCase() === 'pickup';
+  const pickupLabel = String(options.pickupLabel || '').trim();
   const methodRaw = String(order?.payment_method || '').trim();
   const isVorkasse = isVorkasseMethod(methodRaw);
   const statusRaw = String(order?.status || '').trim();
@@ -169,7 +170,7 @@ export function buildOrderSuccessPayload(
       purpose: invoiceNumber || orderNumber,
 
       shipping_method: order?.shipping_method || '',
-      shipping_method_label: isPickup ? 'Abholung' : 'Versand (DHL)',
+      shipping_method_label: isPickup ? (pickupLabel || 'Abholung') : 'Versand (DHL)',
       is_pickup: isPickup,
       pickup_code: order?.pickup_code || '',
       pickup_compartment: order?.pickup_compartment || '',
@@ -180,8 +181,8 @@ export function buildOrderSuccessPayload(
       customer_phone: order?.customer_phone || '',
       billing_address: order?.customer_address || '',
       // Ein separates Lieferadressfeld existiert im Datenmodell nicht: bei Versand
-      // entspricht die Liefer- der Rechnungsadresse, bei Abholung gilt die Packstation.
-      shipping_address: isPickup ? 'Abholung – Packstation Main Textildruck' : (order?.customer_address || ''),
+      // entspricht die Liefer- der Rechnungsadresse, bei Abholung gilt die gewählte Abhol-/Übergabeoption.
+      shipping_address: isPickup ? (pickupLabel || 'Abholung') : (order?.customer_address || ''),
       shipping_address_different: false,
 
       subtotal,

@@ -981,6 +981,10 @@ try {
       console.log('Migrating database: Adding pickup_status to orders (default: pending)');
       db.exec("ALTER TABLE orders ADD COLUMN pickup_status TEXT DEFAULT 'pending'");
     }
+    if (!orderCols.some(col => col.name === 'pickup_option_id')) {
+      console.log('Migrating database: Adding pickup_option_id to orders (gewählte Abhol-/Übergabeoption)');
+      db.exec("ALTER TABLE orders ADD COLUMN pickup_option_id TEXT");
+    }
     if (!orderCols.some(col => col.name === 'dtf_printed_at')) {
       console.log('Migrating database: Adding dtf_printed_at to orders (Druck-Datum für DTF-Bögen)');
       db.exec("ALTER TABLE orders ADD COLUMN dtf_printed_at TEXT");
@@ -1097,6 +1101,12 @@ try {
         console.log('Migrating database: Adding pickup_email_template to shop_shipping_config');
         db.exec("ALTER TABLE shop_shipping_config ADD COLUMN pickup_email_template TEXT");
       }
+      if (!shopShippingCols.some(col => col.name === 'pickup_options')) {
+        console.log('Migrating database: Adding pickup_options to shop_shipping_config');
+        // JSON-Array individueller Abhol-/Übergabeoptionen:
+        // [{ id, label, description, fee, email_template, enabled }]
+        db.exec("ALTER TABLE shop_shipping_config ADD COLUMN pickup_options TEXT");
+      }
     }
 
     const globalShippingCols = db.prepare("PRAGMA table_info(global_shipping_config)").all() as any[];
@@ -1112,6 +1122,10 @@ try {
       if (!globalShippingCols.some(col => col.name === 'pickup_email_template')) {
         console.log('Migrating database: Adding pickup_email_template to global_shipping_config');
         db.exec("ALTER TABLE global_shipping_config ADD COLUMN pickup_email_template TEXT");
+      }
+      if (!globalShippingCols.some(col => col.name === 'pickup_options')) {
+        console.log('Migrating database: Adding pickup_options to global_shipping_config');
+        db.exec("ALTER TABLE global_shipping_config ADD COLUMN pickup_options TEXT");
       }
     }
   } catch (e) {
@@ -1140,6 +1154,7 @@ try {
       pickup_enabled BOOLEAN DEFAULT 0,
       pickup_fee DECIMAL(10, 2) DEFAULT 0.00,
       pickup_email_template TEXT,
+      pickup_options TEXT, -- JSON array of {id, label, description, fee, email_template, enabled}
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
     )
@@ -1165,6 +1180,7 @@ try {
       pickup_enabled BOOLEAN DEFAULT 0,
       pickup_fee DECIMAL(10, 2) DEFAULT 0.00,
       pickup_email_template TEXT,
+      pickup_options TEXT, -- JSON array of {id, label, description, fee, email_template, enabled}
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
