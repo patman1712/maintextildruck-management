@@ -376,6 +376,21 @@ router.post('/:shopId/template/zip', (req, res, next) => {
             warnings.push('invoice.json: "logo_width_mm" muss eine positive Zahl in Millimetern sein.');
           }
         }
+        const positiveMmKeys = ['logo_max_width_mm', 'logo_max_height_mm'];
+        for (const key of positiveMmKeys) {
+          if (design?.[key] !== undefined) {
+            const value = Number(design[key]);
+            if (!Number.isFinite(value) || value <= 0) {
+              warnings.push(`invoice.json: "${key}" muss eine positive Zahl in Millimetern sein.`);
+            }
+          }
+        }
+        if (design?.logo_position !== undefined) {
+          const pos = String(design.logo_position).toLowerCase();
+          if (!['left', 'center', 'right'].includes(pos)) {
+            warnings.push('invoice.json: "logo_position" muss "left", "center" oder "right" sein.');
+          }
+        }
       } catch { /* JSON wurde oben bereits geprüft */ }
     }
 

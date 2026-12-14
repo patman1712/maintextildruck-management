@@ -10,9 +10,11 @@ fs.ensureDirSync(INVOICE_DIR);
 
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 
-// Maximale Höhe des Rechnungslogos im Standardlayout (mm). Shops mit eigenem
-// Rechnungs-Design (invoice.json) behalten ihre bisherige Logogröße unverändert.
-const HEADER_LOGO_MAX_HEIGHT_MM = 20;
+// Standardgrenzen der logischen Logo-Box im Rechnungskopf (mm), wenn im
+// Custom-Design (invoice.json) nichts anderes angegeben ist. Pro Shop über
+// logo_max_width_mm / logo_max_height_mm / logo_position konfigurierbar.
+const DEFAULT_LOGO_MAX_WIDTH_MM = 70;
+const DEFAULT_LOGO_MAX_HEIGHT_MM = 25;
 
 export const generateInvoice = async (
     orderId: string,
@@ -257,7 +259,10 @@ export const generateInvoice = async (
         // Optionale Design-Daten. Fehlt etwas, bleibt das bewährte Standard-Layout aktiv.
         type InvoiceDesign = {
             logo_url?: string;
-            logo_width_mm?: number;
+            logo_width_mm?: number;      // (veraltet) = maximale Logobreite
+            logo_max_width_mm?: number;  // maximale sichtbare Logobreite (Standard 70)
+            logo_max_height_mm?: number; // maximale sichtbare Logohöhe (Standard 25)
+            logo_position?: string;      // 'left' (Standard) | 'center' | 'right'
             primary_color?: string;
             muted_color?: string;
             text_color?: string;
@@ -546,75 +551,132 @@ export const generateInvoice = async (
         const mainLogoUrl = mainLogoSetting?.value || '';
         const shopLogoUrl = invoiceDesign.logo_url || shop?.email_logo_url || shop?.logo_url || '';
 
-        const tryAddLogo = async (logoUrl: string, x: number, y: number, width: number, maxHeight?: number) => {
+        // --- Logo vorbereiten ---
+        // Es wird immer die Originaldatei des Logos verwendet (keine verkleinerten
+        // Vorschaudateien). SVG wird als Vektorgrafik hochauflösend gerastert,
+        // PNG/JPEG bleiben in ihrer Originalauflösung. Überflüssige transparente bzw.
+        // weiße Außenränder werden entfernt; das Seitenverhältnis bleibt stets erhalten.
+        const prepareLogo = async (logoUrl: string, maxWidth: number, maxHeight: number) => {
             const absolutePath = resolveLocalPath(logoUrl);
-            if (!absolutePath) return 0;
-            if (!fs.existsSync(absolutePath)) return 0;
+            if (!absolutePath || !fs.existsSync(absolutePath)) return null;
             const input = fs.readFileSync(absolutePath);
-            const targetDpi = 200;
-            const meta = await sharp(input, { density: 300 }).metadata();
-            const sourceWidth = Number(meta.width) || 1;
-            const sourceHeight = Number(meta.height) || 1;
+            const isSvg = /\.svg$/i.test(absolutePath) || input.subarray(0, 1024).toString('utf8').includes('<svg');
+            // SVG hochauflösend rastern; Rasterbilder (PNG/JPEG) in Originalauflösung lesen.
+            const density = isSvg ? 900 : 300;
 
-            // Seitenverhältnis beibehalten und in die Box (width × maxHeight) einpassen.
-            // Breite Logos bleiben unverändert; hohe Wappen/Logos werden auf die
-            // maximale Höhe begrenzt, statt den Rechnungskopf zu überdimensionieren.
-            let drawWidth = width;
-            let height = Math.max(8, width * (sourceHeight / sourceWidth));
-            if (maxHeight && maxHeight > 0 && height > maxHeight) {
-                drawWidth = width * (maxHeight / height);
-                height = maxHeight;
+            let prepared: Buffer | null = null;
+            let srcW = 1;
+            let srcH = 1;
+            try {
+                // Außenränder trimmen: transparente bei PNG, weiße bei JPEG/weißem Hintergrund.
+                const trimmed = await sharp(input, { density }).trim({ threshold: 10 }).toBuffer({ resolveWithObject: true });
+                prepared = trimmed.data;
+                srcW = trimmed.info.width || 1;
+                srcH = trimmed.info.height || 1;
+            } catch {
+                try {
+                    const plain = await sharp(input, { density }).toBuffer({ resolveWithObject: true });
+                    prepared = plain.data;
+                    srcW = plain.info.width || 1;
+                    srcH = plain.info.height || 1;
+                } catch {
+                    return null;
+                }
             }
-            const targetWidthPx = Math.max(1, Math.round((drawWidth / 25.4) * targetDpi));
+            if (!prepared) return null;
 
-            const jpegBuffer = await sharp(input, { density: 300 })
-                .resize({ width: targetWidthPx, fit: 'inside', withoutEnlargement: true })
-                .flatten({ background: '#ffffff' })
-                .jpeg({ quality: 80, mozjpeg: true })
+            // In die Box (maxWidth × maxHeight, mm) einpassen – Seitenverhältnis beibehalten.
+            const aspect = srcH / srcW;
+            let widthMm = maxWidth;
+            let heightMm = maxWidth * aspect;
+            if (maxHeight > 0 && heightMm > maxHeight) {
+                heightMm = maxHeight;
+                widthMm = maxHeight / aspect;
+            }
+            if (!(widthMm > 0) || !(heightMm > 0)) return null;
+
+            // Zielauflösung ~300 dpi, aber nie über die Originalauflösung hinaus vergrößern –
+            // so liefert die Originaldatei immer die maximale Schärfe.
+            const targetWidthPx = Math.max(1, Math.round((widthMm / 25.4) * 300));
+            const buffer = await sharp(prepared)
+                .resize({ width: targetWidthPx, fit: 'inside', withoutEnlargement: true, kernel: 'lanczos3' })
+                .png({ compressionLevel: 9 })
                 .toBuffer();
 
-            doc.addImage(jpegBuffer, 'JPEG', x, y, drawWidth, height, undefined, 'FAST');
-            return height;
+            return { buffer, widthMm, heightMm };
         };
 
-        let logoAdded = false;
-        const companyX = 140;
-        const headerY = 16;
-        const senderBlockX = 20;
+        // --- Kopf-Geometrie ---
+        const headerY = 18;          // Oberkante Rechnungskopf (Logo + Firmenblock bündig)
+        const senderBlockX = 20;     // linker Rand
+        const companyX = 140;        // linke Kante des Firmenblocks rechts
         const leftColumnWidth = companyX - senderBlockX - 8;
-        const headerLogoWidth = Math.max(20, Math.min(leftColumnWidth, configuredLogoWidth > 0 ? configuredLogoWidth : 90));
-        const headerLogoX = senderBlockX;
-        const senderBlockWidth = headerLogoWidth;
-        // Eigenes Rechnungs-Design (invoice.json) => Logo-Größe unverändert lassen.
-        // Standardlayout => Logohöhe auf ein vernünftiges Maß begrenzen.
-        const headerLogoMaxHeight = shop?.custom_invoice_design ? 0 : HEADER_LOGO_MAX_HEIGHT_MM;
-        let logoHeight = 0;
+        const senderBlockWidth = leftColumnWidth;
 
-        // Im Rechnungskopf immer nur EIN Logo:
-        // 1. Shop-Logo, 2. Fallback auf Main-Textildruck-Logo.
-        if (shopLogoUrl) {
-            logoHeight = await tryAddLogo(shopLogoUrl, headerLogoX, headerY, headerLogoWidth, headerLogoMaxHeight);
-            logoAdded = logoHeight > 0;
+        // Logo-Box: optional über invoice.json konfigurierbar
+        // (logo_max_width_mm / logo_max_height_mm / logo_position).
+        const designLogoMaxWidth = Number(invoiceDesign.logo_max_width_mm);
+        const designLogoMaxHeight = Number(invoiceDesign.logo_max_height_mm);
+        const logoMaxWidth = Math.min(
+            leftColumnWidth,
+            Math.max(10, Number.isFinite(designLogoMaxWidth) && designLogoMaxWidth > 0
+                ? designLogoMaxWidth
+                : (configuredLogoWidth > 0 ? configuredLogoWidth : DEFAULT_LOGO_MAX_WIDTH_MM))
+        );
+        const logoMaxHeight = Math.max(5, Number.isFinite(designLogoMaxHeight) && designLogoMaxHeight > 0
+            ? designLogoMaxHeight
+            : DEFAULT_LOGO_MAX_HEIGHT_MM);
+        const logoPosition = String(invoiceDesign.logo_position || 'left').toLowerCase();
+
+        // Im Rechnungskopf immer nur EIN Logo – stets aus der dem Shop zugeordneten
+        // Firma. Nur bei NICHT selbstverwalteten Shops dient das globale
+        // Main-Textildruck-Logo als letzter Fallback (Punkt 12).
+        const isSelfManaged = !!shopInvoiceCompany;
+        let logoHeight = 0;
+        let logoAdded = false;
+        let preparedLogo = shopLogoUrl ? await prepareLogo(shopLogoUrl, logoMaxWidth, logoMaxHeight) : null;
+        if (!preparedLogo && !isSelfManaged && mainLogoUrl) {
+            preparedLogo = await prepareLogo(mainLogoUrl, logoMaxWidth, logoMaxHeight);
         }
-        if (!logoAdded && mainLogoUrl) {
-            logoHeight = await tryAddLogo(mainLogoUrl, headerLogoX, headerY, headerLogoWidth, headerLogoMaxHeight);
-            logoAdded = logoHeight > 0;
+
+        if (preparedLogo) {
+            // Positionierung innerhalb der linken Kopfspalte, damit das Logo nie
+            // den Firmenblock rechts überlappt.
+            let logoX = senderBlockX;
+            if (logoPosition === 'center') logoX = senderBlockX + (leftColumnWidth - preparedLogo.widthMm) / 2;
+            else if (logoPosition === 'right') logoX = senderBlockX + leftColumnWidth - preparedLogo.widthMm;
+            // PNG-Ausgabe erhält die Transparenz (kein weißer Kasten ums Logo).
+            doc.addImage(preparedLogo.buffer, 'PNG', logoX, headerY, preparedLogo.widthMm, preparedLogo.heightMm, undefined, 'FAST');
+            logoHeight = preparedLogo.heightMm;
+            logoAdded = true;
         }
 
         if (!logoAdded) {
-            doc.setFontSize(20);
-            doc.setTextColor(200, 0, 0);
-            doc.text("MAIN", 20, 30);
-            doc.setTextColor(textRgb[0], textRgb[1], textRgb[2]);
-            doc.text("TEXTILDRUCK", 50, 30);
-            logoHeight = 16;
+            if (!isSelfManaged) {
+                // Standard-Shop ohne Logo: bewährtes Textlogo.
+                doc.setFontSize(20);
+                doc.setTextColor(200, 0, 0);
+                doc.text("MAIN", 20, headerY + 10);
+                doc.setTextColor(textRgb[0], textRgb[1], textRgb[2]);
+                doc.text("TEXTILDRUCK", 50, headerY + 10);
+            } else if (designCompanyName) {
+                // Selbstverwalteter Shop ohne eigenes Logo: eigener Firmenname.
+                doc.setFontSize(16);
+                doc.setFont(baseFont, "bold");
+                doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+                doc.text(wrapText(designCompanyName, leftColumnWidth), 20, headerY + 8);
+                doc.setFont(baseFont, "normal");
+                doc.setTextColor(textRgb[0], textRgb[1], textRgb[2]);
+            }
+            logoHeight = 12;
         }
 
         // Company Info (Right)
         doc.setFontSize(8); 
         doc.setTextColor(textRgb[0], textRgb[1], textRgb[2]);
         const companyMaxWidth = pageWidth - 20 - companyX;
-        let companyY = 25;
+        // Firmenblock rechts oben – bündig zur Oberkante des Logos (links).
+        let companyY = headerY + 3;
 
         // Firmierung und Adresse umbrechen, damit lange Angaben nicht aus der Seite laufen
         doc.setFont(baseFont, "bold");
@@ -689,7 +751,7 @@ export const generateInvoice = async (
         // Lieferanschrift direkt unter der Absender-Trennlinie beginnen –
         // Adresse (links) und Firmendaten (rechts) liegen in getrennten Spalten,
         // sie überschneiden sich also nicht. Das spart vertikalen Platz im Kopf.
-        let addrY = senderLineY + 6;
+        let addrY = senderLineY + 5;
 
         if (order.company) {
             for (const line of wrapText(order.company, addressMaxWidth)) {
@@ -719,8 +781,9 @@ export const generateInvoice = async (
         doc.setFont(titleFont, "bold");
         doc.setFontSize(designTitleSize);
         const titleLineH = lineHeightFor(designTitleSize, 1.15);
-        // Titel beginnt unterhalb des Anschriftblocks (auch bei mehrzeiligen Adressen)
-        let titleY = Math.max(80, addrY + 10);
+        // Titel beginnt kompakt unterhalb des Anschriftblocks (auch bei mehrzeiligen Adressen).
+        // Kein festes Mindestmaß mehr, damit kurze Rechnungen auf einer Seite bleiben.
+        let titleY = addrY + 8;
         for (const line of wrapText(titleText, pageWidth - 40)) {
             doc.text(line, 20, titleY);
             titleY += titleLineH;
@@ -820,7 +883,9 @@ export const generateInvoice = async (
         const bottomLimit = Math.max(footerY - footerGap, 100);
 
         // --- Table ---
-        let y = Math.max(introY + 5, 105);
+        // Direkt nach dem Einleitungstext beginnen (kein festes Mindestmaß mehr),
+        // damit kurze Rechnungen inkl. Summen/Zahlung/Footer auf eine Seite passen.
+        let y = introY + 5;
 
         const drawTableHeader = (yPos: number) => {
             doc.setFontSize(9);
