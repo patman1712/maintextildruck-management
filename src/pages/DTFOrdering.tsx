@@ -743,30 +743,79 @@ export default function DTFOrdering() {
 
         const data = await res.json();
 
-        if (data.success && (data.url || data.urls)) {
-            if (data.urls && data.urls.length > 0) {
-                setGeneratedPdfUrls(data.urls);
-            } else if (data.url) {
-                setGeneratedPdfUrls([data.url]);
-            }
-            if (data.jobId) {
-                setGeneratedJobId(data.jobId);
-                setGeneratedJobDetailsLoading(true);
+        if (!data.success) {
+            setGenerationError(data.error || "Generierung fehlgeschlagen.");
+            return;
+        }
+
+        // Asynchrone Generierung: Der Server antwortet sofort mit einem Job und
+        // arbeitet im Hintergrund weiter. Wir fragen den Status per Polling ab,
+        // damit ein langer Job keinen Netzwerkfehler (Proxy-/Verbindungs-Timeout)
+        // mehr auslöst, obwohl die Bögen serverseitig erzeugt wurden.
+        if (data.jobId && data.status === 'processing') {
+            const jobId = data.jobId;
+            setGeneratedJobId(jobId);
+            setGeneratedJobDetailsLoading(true);
+
+            const startedAt = Date.now();
+            const MAX_WAIT_MS = 15 * 60 * 1000; // Sicherheitslimit
+            const POLL_INTERVAL_MS = 1500;
+
+            while (true) {
+                await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+
+                let detail: any = null;
                 try {
-                    const detailsRes = await fetch(`/api/dtf/jobs/${data.jobId}`);
+                    const detailsRes = await fetch(`/api/dtf/jobs/${jobId}`);
                     const detailsData = await detailsRes.json();
-                    if (detailsData.success) setGeneratedJobDetails(detailsData.data);
-                } catch {} finally {
+                    if (detailsData.success) detail = detailsData.data;
+                } catch {
+                    // Transiente Fehler beim Polling ignorieren und weiter versuchen.
+                }
+
+                if (detail && detail.status === 'completed') {
+                    setGeneratedJobDetails(detail);
+                    setGeneratedPdfUrls(Array.isArray(detail.pdf_urls) ? detail.pdf_urls : []);
+                    if (detail.stats) setGeneratedStats(detail.stats);
                     setGeneratedJobDetailsLoading(false);
+                    setShowSuccessModal(true);
+                    return;
+                }
+
+                if (detail && detail.status === 'failed') {
+                    setGeneratedJobDetailsLoading(false);
+                    setGenerationError(detail.error || "Generierung fehlgeschlagen.");
+                    return;
+                }
+
+                if (Date.now() - startedAt > MAX_WAIT_MS) {
+                    setGeneratedJobDetailsLoading(false);
+                    setGenerationError('Zeitüberschreitung: Die Generierung dauert länger als erwartet. Bitte prüfe „Fertige DTF“.');
+                    return;
                 }
             }
-            if (data.stats) setGeneratedStats(data.stats);
-            
-            setShowSuccessModal(true);
-
-        } else {
-            setGenerationError(data.error || "Generierung fehlgeschlagen.");
         }
+
+        // Fallback für (ältere) synchrone Antworten
+        if (data.urls && data.urls.length > 0) {
+            setGeneratedPdfUrls(data.urls);
+        } else if (data.url) {
+            setGeneratedPdfUrls([data.url]);
+        }
+        if (data.jobId) {
+            setGeneratedJobId(data.jobId);
+            setGeneratedJobDetailsLoading(true);
+            try {
+                const detailsRes = await fetch(`/api/dtf/jobs/${data.jobId}`);
+                const detailsData = await detailsRes.json();
+                if (detailsData.success) setGeneratedJobDetails(detailsData.data);
+            } catch {} finally {
+                setGeneratedJobDetailsLoading(false);
+            }
+        }
+        if (data.stats) setGeneratedStats(data.stats);
+
+        setShowSuccessModal(true);
     } catch (err) {
         console.error(err);
         setGenerationError("Netzwerkfehler bei der Generierung.");

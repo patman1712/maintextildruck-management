@@ -94,7 +94,9 @@ db.exec(`
     files_json TEXT,
     pages_json TEXT,
     order_ids_json TEXT,
-    stats_json TEXT
+    stats_json TEXT,
+    status TEXT DEFAULT 'completed', -- processing | completed | failed
+    error TEXT
   );
 
   CREATE TABLE IF NOT EXISTS users (
@@ -1013,6 +1015,21 @@ try {
     }
   } catch (e) {
     console.error('Migration error (orders pickup fields):', e);
+  }
+
+  // --- DTF Jobs: Status-/Fehlerspalten für asynchrone Generierung (Polling) ---
+  try {
+    const dtfJobsCols = db.prepare("PRAGMA table_info(dtf_jobs)").all() as any[];
+    if (!dtfJobsCols.some(col => col.name === 'status')) {
+      console.log('Migrating database: Adding status to dtf_jobs');
+      db.exec("ALTER TABLE dtf_jobs ADD COLUMN status TEXT DEFAULT 'completed'");
+    }
+    if (!dtfJobsCols.some(col => col.name === 'error')) {
+      console.log('Migrating database: Adding error to dtf_jobs');
+      db.exec("ALTER TABLE dtf_jobs ADD COLUMN error TEXT");
+    }
+  } catch (e) {
+    console.error('Migration error (dtf_jobs status):', e);
   }
 
   // --- Retro-Fill (IMMER ausführen, NICHT nur bei neuer Spalte!): Bereits vorhandene dtf_jobs + files Tabelle in Orders nachträglich eintragen. Idempotent. ---

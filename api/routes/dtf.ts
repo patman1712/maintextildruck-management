@@ -145,7 +145,7 @@ router.post('/retro-fill-print-dates', async (req: Request, res: Response) => {
 router.get('/jobs', (req: Request, res: Response) => {
     try {
         const rows = db.prepare(`
-            SELECT id, created_at, pdf_urls, order_ids_json, stats_json
+            SELECT id, created_at, pdf_urls, order_ids_json, stats_json, status, error
             FROM dtf_jobs
             ORDER BY datetime(created_at) DESC
             LIMIT 500
@@ -155,7 +155,9 @@ router.get('/jobs', (req: Request, res: Response) => {
             created_at: r.created_at,
             pdf_urls: r.pdf_urls ? JSON.parse(r.pdf_urls) : [],
             order_ids: r.order_ids_json ? JSON.parse(r.order_ids_json) : [],
-            stats: r.stats_json ? JSON.parse(r.stats_json) : {}
+            stats: r.stats_json ? JSON.parse(r.stats_json) : {},
+            status: r.status || 'completed',
+            error: r.error || null
         }));
 
         res.json({ success: true, data });
@@ -167,7 +169,7 @@ router.get('/jobs', (req: Request, res: Response) => {
 router.get('/jobs/:id', (req: Request, res: Response) => {
     try {
         const row = db.prepare(`
-            SELECT id, created_at, pdf_urls, roll_width_mm, roll_length_mm, padding_mm, files_json, pages_json, order_ids_json, stats_json
+            SELECT id, created_at, pdf_urls, roll_width_mm, roll_length_mm, padding_mm, files_json, pages_json, order_ids_json, stats_json, status, error
             FROM dtf_jobs
             WHERE id = ?
         `).get(req.params.id) as any;
@@ -186,7 +188,9 @@ router.get('/jobs/:id', (req: Request, res: Response) => {
                 files: row.files_json ? JSON.parse(row.files_json) : [],
                 pages: row.pages_json ? JSON.parse(row.pages_json) : [],
                 order_ids: row.order_ids_json ? JSON.parse(row.order_ids_json) : [],
-                stats: row.stats_json ? JSON.parse(row.stats_json) : {}
+                stats: row.stats_json ? JSON.parse(row.stats_json) : {},
+                status: row.status || 'completed',
+                error: row.error || null
             }
         });
     } catch (error: any) {
@@ -479,6 +483,35 @@ router.post('/generate', async (req: Request, res: Response) => {
             return;
         }
 
+        // Job sofort anlegen und den Request umgehend beantworten. Die schwere
+        // Generierung läuft im Hintergrund weiter, damit lang andauernde Jobs
+        // keinen Timeout/Abbruch im Proxy oder Browser auslösen. Der Fortschritt
+        // wird vom Client über /api/dtf/jobs/:id abgefragt (Polling).
+        const jobId = crypto.randomUUID();
+        db.prepare(`
+            INSERT INTO dtf_jobs (id, pdf_urls, roll_width_mm, roll_length_mm, padding_mm, files_json, pages_json, order_ids_json, stats_json, status, error)
+            VALUES (?, '[]', ?, ?, ?, ?, '[]', '[]', '{}', 'processing', NULL)
+        `).run(jobId, rollWidthMm, rollLengthMm, paddingMm, JSON.stringify(requestedFiles));
+
+        res.status(202).json({ success: true, jobId, status: 'processing' });
+
+        void runDtfGeneration(jobId, { rollWidthMm, rollLengthMm, paddingMm }, requestedFiles);
+    } catch (error: any) {
+        console.error('DTF Generation Error:', error);
+        res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+});
+
+// Führt die eigentliche (lang andauernde) DTF-Generierung aus und aktualisiert
+// anschließend den Job-Datensatz (status = 'completed' | 'failed').
+async function runDtfGeneration(
+    jobId: string,
+    cfg: { rollWidthMm: number; rollLengthMm: number; paddingMm: number },
+    requestedFiles: JobFileMeta[]
+): Promise<void> {
+    const { rollWidthMm, rollLengthMm, paddingMm } = cfg;
+    const requestedByUrl = new Map(requestedFiles.map(f => [f.url, f]));
+    try {
         // 1. Load all source PDFs and measure dimensions
         const sourceDocs: { 
             pdf: PDFDocument, 
@@ -565,18 +598,11 @@ router.post('/generate', async (req: Request, res: Response) => {
         }
 
         if (missingFiles.length > 0 || unsupportedFiles.length > 0) {
-            res.status(400).json({
-                success: false,
-                error: 'Mindestens eine Datei konnte nicht verarbeitet werden. Bitte prüfen und erneut generieren.',
-                missingFiles,
-                unsupportedFiles
-            });
-            return;
+            throw new Error('Mindestens eine Datei konnte nicht verarbeitet werden. Bitte prüfen und erneut generieren.');
         }
 
         if (itemsToPack.length === 0) {
-            res.status(400).json({ success: false, error: 'Keine gültigen Dateien verarbeitet.' });
-            return;
+            throw new Error('Keine gültigen Dateien verarbeitet.');
         }
 
         // 2. Perform Bin Packing (Guillotine)
@@ -785,14 +811,12 @@ router.post('/generate', async (req: Request, res: Response) => {
         };
 
         if (pages.some(p => hasOverlap(p))) {
-            res.status(500).json({ success: false, error: 'Interner Packing-Fehler: Platzierungen überlappen sich. Bitte erneut versuchen (oder padding reduzieren).' });
-            return;
+            throw new Error('Interner Packing-Fehler: Platzierungen überlappen sich. Bitte erneut versuchen (oder padding reduzieren).');
         }
 
         // 3. Create Output PDFs (One per page)
         const generatedUrls: string[] = [];
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const jobId = crypto.randomUUID();
         const jobPages: any[] = [];
         const countsPlaced: Record<string, number> = {};
 
@@ -883,7 +907,7 @@ router.post('/generate', async (req: Request, res: Response) => {
 
                 usedArtworkArea += source.width * source.height;
                 countsPlaced[source.originalUrl] = (countsPlaced[source.originalUrl] || 0) + 1;
-                const reqMeta = normalizedRequests.get(source.originalUrl);
+                const reqMeta = requestedByUrl.get(source.originalUrl);
                 placements.push({
                     url: source.originalUrl,
                     name: reqMeta?.name,
@@ -931,8 +955,7 @@ router.post('/generate', async (req: Request, res: Response) => {
             if (placed !== req.quantity) mismatch.push({ url: req.url, requested: req.quantity, placed });
         }
         if (mismatch.length > 0) {
-            res.status(500).json({ success: false, error: 'Interner Prüf-Fehler: Mengen stimmen nicht mit Layout überein.', mismatch });
-            return;
+            throw new Error('Interner Prüf-Fehler: Mengen stimmen nicht mit Layout überein.');
         }
 
         const orderIds = Array.from(new Set(requestedFiles.map(f => f.orderId).filter(Boolean)));
@@ -955,33 +978,22 @@ router.post('/generate', async (req: Request, res: Response) => {
         }
 
         db.prepare(`
-            INSERT INTO dtf_jobs (id, pdf_urls, roll_width_mm, roll_length_mm, padding_mm, files_json, pages_json, order_ids_json, stats_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            UPDATE dtf_jobs
+            SET pdf_urls = ?, pages_json = ?, order_ids_json = ?, stats_json = ?, status = 'completed', error = NULL
+            WHERE id = ?
         `).run(
-            jobId,
             JSON.stringify(generatedUrls),
-            rollWidthMm,
-            rollLengthMm,
-            paddingMm,
-            JSON.stringify(requestedFiles),
             JSON.stringify(jobPages),
             JSON.stringify(orderIds),
-            JSON.stringify(stats)
+            JSON.stringify(stats),
+            jobId
         );
-
-        res.json({
-            success: true,
-            url: generatedUrls[0], // Backward compatibility
-            urls: generatedUrls,   // New field for multiple files
-            pages: pages.length,
-            jobId,
-            stats
-        });
-
-    } catch (error) {
-        console.error('DTF Generation Error:', error);
-        res.status(500).json({ success: false, error: 'Internal Server Error' });
+    } catch (error: any) {
+        console.error(`DTF Generation Error (Job ${jobId}):`, error);
+        try {
+            db.prepare(`UPDATE dtf_jobs SET status = 'failed', error = ? WHERE id = ?`).run(String(error?.message || error), jobId);
+        } catch {}
     }
-});
+}
 
 export default router;
