@@ -18,8 +18,9 @@ export const generateCancellationInvoice = async (cancellationId: string): Promi
     const customer = order.shop_customer_id ? db.prepare('SELECT * FROM shop_customers WHERE id = ?').get(order.shop_customer_id) as any : null;
     const globalContent = db.prepare("SELECT * FROM global_shop_content WHERE id = 'main'").get() as any;
 
-    // Eigene Firmendaten, wenn der Shop sich selbst verwaltet (invoice_company.enabled);
-    // sonst immer die globalen Standard-Firmendaten.
+    // Eigene Firmendaten, wenn der Shop sich selbst verwaltet (invoice_company.enabled):
+    // dann gelten AUSSCHLIESSLICH seine Angaben – leere Felder bleiben leer.
+    // Sonst immer die globalen Standard-Firmendaten.
     let shopInvoiceCompany: any = null;
     if (shop?.invoice_company) {
       try {
@@ -27,12 +28,19 @@ export const generateCancellationInvoice = async (cancellationId: string): Promi
         if (parsed && parsed.enabled) shopInvoiceCompany = parsed;
       } catch { /* Standard-Firmendaten verwenden */ }
     }
-    const company = {
-      name: shopInvoiceCompany?.company_name || globalContent?.company_name || 'Main Textildruck GmbH',
-      address: shopInvoiceCompany?.company_address || globalContent?.company_address || '',
-      email: shopInvoiceCompany?.contact_email || globalContent?.contact_email || '',
-      phone: shopInvoiceCompany?.contact_phone || globalContent?.contact_phone || ''
-    };
+    const company = shopInvoiceCompany
+      ? {
+          name: String(shopInvoiceCompany.company_name || ''),
+          address: String(shopInvoiceCompany.company_address || ''),
+          email: String(shopInvoiceCompany.contact_email || ''),
+          phone: String(shopInvoiceCompany.contact_phone || '')
+        }
+      : {
+          name: globalContent?.company_name || 'Main Textildruck GmbH',
+          address: globalContent?.company_address || '',
+          email: globalContent?.contact_email || '',
+          phone: globalContent?.contact_phone || ''
+        };
 
     const items = JSON.parse(cancellation.items_json || '[]') as any[];
 
@@ -65,7 +73,10 @@ export const generateCancellationInvoice = async (cancellationId: string): Promi
     if (company.email) doc.text(company.email, companyX, companyY);
 
     doc.setFontSize(9);
-    doc.text(`${company.name} - ${String(company.address || '').replace(/\n/g, ', ')}`, 20, 40);
+    const senderText = [company.name, String(company.address || '').replace(/\n/g, ', ')]
+      .filter((s) => String(s || '').trim().length > 0)
+      .join(' - ');
+    if (senderText) doc.text(senderText, 20, 40);
     doc.line(20, 42, 110, 42);
 
     doc.setFontSize(10);

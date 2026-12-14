@@ -301,9 +301,9 @@ export const generateInvoice = async (
         const designFooterSize = Number(invoiceDesign.font_size_footer) || 6;
 
         // --- Firmendaten auf der Rechnung ---
-        // Verwaltet sich ein Shop selbst (invoice_company.enabled), erscheinen seine
-        // eigenen Firmendaten. Andernfalls werden DEFINITIV die globalen Standard-
-        // daten (global_shop_content) verwendet.
+        // Verwaltet sich ein Shop selbst (invoice_company.enabled), werden AUSSCHLIESSLICH
+        // seine eigenen Angaben verwendet – leere Felder bleiben leer (kein Fallback).
+        // Nur wenn die Option NICHT aktiv ist, gelten definitiv die globalen Standarddaten.
         let shopInvoiceCompany: any = null;
         if (shop?.invoice_company) {
             try {
@@ -313,20 +313,35 @@ export const generateInvoice = async (
                 console.warn('[generateInvoice] invoice_company ist kein gültiges JSON – Standard-Firmendaten werden verwendet.');
             }
         }
-        const company = {
-            name: shopInvoiceCompany?.company_name || globalContent?.company_name || shop?.name || 'Main Textildruck GmbH',
-            address: shopInvoiceCompany?.company_address || globalContent?.company_address || '',
-            ceo: shopInvoiceCompany?.ceo_name || globalContent?.ceo_name || '',
-            email: shopInvoiceCompany?.contact_email || globalContent?.contact_email || '',
-            phone: shopInvoiceCompany?.contact_phone || globalContent?.contact_phone || '',
-            website: shopInvoiceCompany?.website || invoiceDesign.footer_website || 'www.maintextildruck.com',
-            bank_name: shopInvoiceCompany?.bank_name || globalContent?.bank_name || '',
-            bank_iban: shopInvoiceCompany?.bank_iban || globalContent?.bank_iban || '',
-            bank_bic: shopInvoiceCompany?.bank_bic || globalContent?.bank_bic || '',
-            tax_number: shopInvoiceCompany?.tax_number || globalContent?.tax_number || '',
-            vat_id: shopInvoiceCompany?.vat_id || globalContent?.vat_id || '',
-            commercial_register: shopInvoiceCompany?.commercial_register || globalContent?.commercial_register || ''
-        };
+        const company = shopInvoiceCompany
+            ? {
+                name: String(shopInvoiceCompany.company_name || ''),
+                address: String(shopInvoiceCompany.company_address || ''),
+                ceo: String(shopInvoiceCompany.ceo_name || ''),
+                email: String(shopInvoiceCompany.contact_email || ''),
+                phone: String(shopInvoiceCompany.contact_phone || ''),
+                website: String(shopInvoiceCompany.website || ''),
+                bank_name: String(shopInvoiceCompany.bank_name || ''),
+                bank_iban: String(shopInvoiceCompany.bank_iban || ''),
+                bank_bic: String(shopInvoiceCompany.bank_bic || ''),
+                tax_number: String(shopInvoiceCompany.tax_number || ''),
+                vat_id: String(shopInvoiceCompany.vat_id || ''),
+                commercial_register: String(shopInvoiceCompany.commercial_register || '')
+            }
+            : {
+                name: globalContent?.company_name || shop?.name || 'Main Textildruck GmbH',
+                address: globalContent?.company_address || '',
+                ceo: globalContent?.ceo_name || '',
+                email: globalContent?.contact_email || '',
+                phone: globalContent?.contact_phone || '',
+                website: invoiceDesign.footer_website || 'www.maintextildruck.com',
+                bank_name: globalContent?.bank_name || '',
+                bank_iban: globalContent?.bank_iban || '',
+                bank_bic: globalContent?.bank_bic || '',
+                tax_number: globalContent?.tax_number || '',
+                vat_id: globalContent?.vat_id || '',
+                commercial_register: globalContent?.commercial_register || ''
+            };
 
         const designCompanyName = invoiceDesign.header_company_name || company.name;
         const configuredLogoWidth = Number(invoiceDesign.logo_width_mm);
@@ -620,13 +635,17 @@ export const generateInvoice = async (
             }
         });
 
-        for (const line of wrapText(`Telefon ${company.phone}`, companyMaxWidth)) {
-            doc.text(line, companyX, companyY);
-            companyY += 4;
+        if (company.phone) {
+            for (const line of wrapText(`Telefon ${company.phone}`, companyMaxWidth)) {
+                doc.text(line, companyX, companyY);
+                companyY += 4;
+            }
         }
-        for (const line of wrapText(company.email, companyMaxWidth)) {
-            doc.text(line, companyX, companyY);
-            companyY += 4;
+        if (company.email) {
+            for (const line of wrapText(company.email, companyMaxWidth)) {
+                doc.text(line, companyX, companyY);
+                companyY += 4;
+            }
         }
         
         companyY += 4;
@@ -649,7 +668,8 @@ export const generateInvoice = async (
         // Absenderzeile auf die linke Spalte begrenzen und – falls nötig – mehrzeilig
         // oberhalb der Trennlinie zeichnen (kein Überlauf in die rechte Firmenspalte).
         const senderLineH = lineHeightFor(7, 1.2);
-        const senderLines = wrapText(`${company.name} - ${flatAddress}`, senderBlockWidth);
+        const senderText = [company.name, flatAddress].filter((s) => String(s || '').trim().length > 0).join(' - ');
+        const senderLines = senderText ? wrapText(senderText, senderBlockWidth) : [];
         let senderY = headerY + logoHeight + 4;
         for (const line of senderLines) {
             doc.text(line, senderBlockX, senderY);
