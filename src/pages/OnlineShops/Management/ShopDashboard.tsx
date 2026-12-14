@@ -619,6 +619,11 @@ const ShopDashboard: React.FC = () => {
     setShop((prev) => prev ? ({ ...(prev as any), paypal_config: { ...((prev as any).paypal_config || {}), ...patch } } as any) : prev);
   };
 
+  // Aktualisiert einzelne Felder der shop-eigenen Rechnungs-Firmendaten.
+  const updateInvoiceCompany = (patch: Record<string, any>) => {
+    setShop((prev) => prev ? ({ ...(prev as any), invoice_company: { ...((prev as any).invoice_company || {}), ...patch } } as any) : prev);
+  };
+
   // Testet die shop-eigenen PayPal-Zugangsdaten (Secret wird bei Bedarf serverseitig nachgeladen).
   const handleTestShopPaypal = async () => {
     if (!shop) return;
@@ -1830,6 +1835,65 @@ const ShopDashboard: React.FC = () => {
 
                                     <p className="text-xs text-slate-500">
                                         Änderungen werden über „Speichern" oben übernommen.
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {isAdmin && (
+                        <div className="pt-6 border-t border-slate-200">
+                            <h4 className="font-bold text-slate-700 mb-4">Rechnungs-Firmendaten</h4>
+                            <label className="flex items-center space-x-3">
+                                <input
+                                    type="checkbox"
+                                    className="h-4 w-4"
+                                    checked={!!(shop as any).invoice_company?.enabled}
+                                    onChange={(e) => updateInvoiceCompany({ enabled: e.target.checked })}
+                                />
+                                <span className="text-sm text-slate-700 font-medium">Shop verwaltet sich selbst (eigene Firmendaten auf der Rechnung)</span>
+                            </label>
+                            <p className="text-xs text-slate-500 mt-1">
+                                Nur ein Administrator kann das setzen. Wenn deaktiviert, erscheinen auf der Rechnung immer die globalen Standard-Firmendaten (Main Textildruck GmbH).
+                            </p>
+
+                            {(shop as any).invoice_company?.enabled && (
+                                <div className="mt-4 bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+                                    {([
+                                        { key: 'company_name', label: 'Firmenname' },
+                                        { key: 'company_address', label: 'Adresse (mehrzeilig erlaubt)', multiline: true },
+                                        { key: 'ceo_name', label: 'Geschäftsführer (GF)' },
+                                        { key: 'contact_email', label: 'E-Mail' },
+                                        { key: 'contact_phone', label: 'Telefon' },
+                                        { key: 'website', label: 'Website' },
+                                        { key: 'bank_name', label: 'Bank' },
+                                        { key: 'bank_iban', label: 'IBAN' },
+                                        { key: 'bank_bic', label: 'BIC' },
+                                        { key: 'tax_number', label: 'Steuer-Nr.' },
+                                        { key: 'vat_id', label: 'USt-ID' },
+                                        { key: 'commercial_register', label: 'Handelsregister (HRB)' }
+                                    ] as Array<{ key: string; label: string; multiline?: boolean }>).map((field) => (
+                                        <div key={field.key}>
+                                            <label className="block text-xs font-bold text-slate-600 uppercase tracking-widest mb-1">{field.label}</label>
+                                            {field.multiline ? (
+                                                <textarea
+                                                    className="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"
+                                                    rows={3}
+                                                    value={(shop as any).invoice_company?.[field.key] || ''}
+                                                    onChange={(e) => updateInvoiceCompany({ [field.key]: e.target.value })}
+                                                />
+                                            ) : (
+                                                <input
+                                                    type="text"
+                                                    className="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"
+                                                    value={(shop as any).invoice_company?.[field.key] || ''}
+                                                    onChange={(e) => updateInvoiceCompany({ [field.key]: e.target.value })}
+                                                />
+                                            )}
+                                        </div>
+                                    ))}
+                                    <p className="text-xs text-slate-500">
+                                        Änderungen werden über „Speichern" oben übernommen. Leere Felder blenden die jeweilige Zeile auf der Rechnung aus.
                                     </p>
                                 </div>
                             )}

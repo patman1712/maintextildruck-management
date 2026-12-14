@@ -190,6 +190,7 @@ export interface Shop {
   template: string;
   dhl_config?: any;
   paypal_config?: any;
+  invoice_company?: any; // Eigene Rechnungs-Firmendaten des Shops (enabled = verwaltet sich selbst)
   donations_enabled?: boolean;
   vouchers_enabled?: boolean | number;
   order_number_circle?: string;

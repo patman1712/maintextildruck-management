@@ -17,6 +17,23 @@ export const generateCancellationInvoice = async (cancellationId: string): Promi
     const shop = order.shop_id ? db.prepare('SELECT * FROM shops WHERE id = ?').get(order.shop_id) as any : null;
     const customer = order.shop_customer_id ? db.prepare('SELECT * FROM shop_customers WHERE id = ?').get(order.shop_customer_id) as any : null;
     const globalContent = db.prepare("SELECT * FROM global_shop_content WHERE id = 'main'").get() as any;
+
+    // Eigene Firmendaten, wenn der Shop sich selbst verwaltet (invoice_company.enabled);
+    // sonst immer die globalen Standard-Firmendaten.
+    let shopInvoiceCompany: any = null;
+    if (shop?.invoice_company) {
+      try {
+        const parsed = typeof shop.invoice_company === 'string' ? JSON.parse(shop.invoice_company) : shop.invoice_company;
+        if (parsed && parsed.enabled) shopInvoiceCompany = parsed;
+      } catch { /* Standard-Firmendaten verwenden */ }
+    }
+    const company = {
+      name: shopInvoiceCompany?.company_name || globalContent?.company_name || 'Main Textildruck GmbH',
+      address: shopInvoiceCompany?.company_address || globalContent?.company_address || '',
+      email: shopInvoiceCompany?.contact_email || globalContent?.contact_email || '',
+      phone: shopInvoiceCompany?.contact_phone || globalContent?.contact_phone || ''
+    };
+
     const items = JSON.parse(cancellation.items_json || '[]') as any[];
 
     const doc = new jsPDF({ compress: true });
@@ -33,22 +50,22 @@ export const generateCancellationInvoice = async (cancellationId: string): Promi
     let companyY = 20;
     const companyX = 145;
     doc.setFont('helvetica', 'bold');
-    doc.text(globalContent?.company_name || 'Main Textildruck GmbH', companyX, companyY);
+    doc.text(company.name, companyX, companyY);
     doc.setFont('helvetica', 'normal');
     companyY += 4;
-    const companyAddr = String(globalContent?.company_address || '').split('\n').map((s: string) => s.trim()).filter(Boolean);
+    const companyAddr = String(company.address || '').split('\n').map((s: string) => s.trim()).filter(Boolean);
     companyAddr.forEach((line: string) => {
       doc.text(line, companyX, companyY);
       companyY += 4;
     });
-    if (globalContent?.contact_phone) {
-      doc.text(`Telefon ${globalContent.contact_phone}`, companyX, companyY);
+    if (company.phone) {
+      doc.text(`Telefon ${company.phone}`, companyX, companyY);
       companyY += 4;
     }
-    if (globalContent?.contact_email) doc.text(globalContent.contact_email, companyX, companyY);
+    if (company.email) doc.text(company.email, companyX, companyY);
 
     doc.setFontSize(9);
-    doc.text(`${globalContent?.company_name || 'Main Textildruck GmbH'} - ${String(globalContent?.company_address || '').replace(/\n/g, ', ')}`, 20, 40);
+    doc.text(`${company.name} - ${String(company.address || '').replace(/\n/g, ', ')}`, 20, 40);
     doc.line(20, 42, 110, 42);
 
     doc.setFontSize(10);
@@ -146,9 +163,9 @@ export const generateCancellationInvoice = async (cancellationId: string): Promi
     const drawFooter = (pageNo: number, totalPages: number) => {
       doc.setFontSize(6);
       doc.setTextColor(100, 100, 100);
-      doc.text(globalContent?.company_name || shop?.name || '', 20, footerY);
-      doc.text(globalContent?.contact_email || '', 80, footerY);
-      doc.text(globalContent?.contact_phone || '', 120, footerY);
+      doc.text(company.name, 20, footerY);
+      doc.text(company.email, 80, footerY);
+      doc.text(company.phone, 120, footerY);
       doc.text(`Seite ${pageNo} / ${totalPages}`, pageWidth - 20, footerY, { align: 'right' });
       doc.setTextColor(0, 0, 0);
     };

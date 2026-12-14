@@ -299,7 +299,36 @@ export const generateInvoice = async (
         const bgRgb = invoiceDesign.background_color ? hexToRgb(invoiceDesign.background_color, [255, 255, 255]) : null;
         const designTitleSize = Number(invoiceDesign.font_size_title) || 16;
         const designFooterSize = Number(invoiceDesign.font_size_footer) || 6;
-        const designCompanyName = invoiceDesign.header_company_name || globalContent?.company_name || shop?.name || 'Main Textildruck GmbH';
+
+        // --- Firmendaten auf der Rechnung ---
+        // Verwaltet sich ein Shop selbst (invoice_company.enabled), erscheinen seine
+        // eigenen Firmendaten. Andernfalls werden DEFINITIV die globalen Standard-
+        // daten (global_shop_content) verwendet.
+        let shopInvoiceCompany: any = null;
+        if (shop?.invoice_company) {
+            try {
+                const parsed = typeof shop.invoice_company === 'string' ? JSON.parse(shop.invoice_company) : shop.invoice_company;
+                if (parsed && parsed.enabled) shopInvoiceCompany = parsed;
+            } catch {
+                console.warn('[generateInvoice] invoice_company ist kein gültiges JSON – Standard-Firmendaten werden verwendet.');
+            }
+        }
+        const company = {
+            name: shopInvoiceCompany?.company_name || globalContent?.company_name || shop?.name || 'Main Textildruck GmbH',
+            address: shopInvoiceCompany?.company_address || globalContent?.company_address || '',
+            ceo: shopInvoiceCompany?.ceo_name || globalContent?.ceo_name || '',
+            email: shopInvoiceCompany?.contact_email || globalContent?.contact_email || '',
+            phone: shopInvoiceCompany?.contact_phone || globalContent?.contact_phone || '',
+            website: shopInvoiceCompany?.website || invoiceDesign.footer_website || 'www.maintextildruck.com',
+            bank_name: shopInvoiceCompany?.bank_name || globalContent?.bank_name || '',
+            bank_iban: shopInvoiceCompany?.bank_iban || globalContent?.bank_iban || '',
+            bank_bic: shopInvoiceCompany?.bank_bic || globalContent?.bank_bic || '',
+            tax_number: shopInvoiceCompany?.tax_number || globalContent?.tax_number || '',
+            vat_id: shopInvoiceCompany?.vat_id || globalContent?.vat_id || '',
+            commercial_register: shopInvoiceCompany?.commercial_register || globalContent?.commercial_register || ''
+        };
+
+        const designCompanyName = invoiceDesign.header_company_name || company.name;
         const configuredLogoWidth = Number(invoiceDesign.logo_width_mm);
 
         // Datei aus dem Design-Paket des Shops (oder /uploads, /shop-assets, URL) auflösen.
@@ -581,7 +610,7 @@ export const generateInvoice = async (
         doc.setFont(baseFont, "normal");
         
         // Handle multiline address
-        const companyAddr = globalContent.company_address || '';
+        const companyAddr = company.address;
         const companyAddrLines = companyAddr.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0);
         
         companyAddrLines.forEach((line: string) => {
@@ -591,11 +620,11 @@ export const generateInvoice = async (
             }
         });
 
-        for (const line of wrapText(`Telefon ${globalContent.contact_phone || ''}`, companyMaxWidth)) {
+        for (const line of wrapText(`Telefon ${company.phone}`, companyMaxWidth)) {
             doc.text(line, companyX, companyY);
             companyY += 4;
         }
-        for (const line of wrapText(globalContent.contact_email || '', companyMaxWidth)) {
+        for (const line of wrapText(company.email, companyMaxWidth)) {
             doc.text(line, companyX, companyY);
             companyY += 4;
         }
@@ -616,11 +645,11 @@ export const generateInvoice = async (
         // Sender Address (Left, small, above address)
         doc.setFontSize(7);
         // Flatten address for single line display
-        const flatAddress = (globalContent.company_address || '').replace(/\n/g, ', ').replace(/\r/g, '');
+        const flatAddress = company.address.replace(/\n/g, ', ').replace(/\r/g, '');
         // Absenderzeile auf die linke Spalte begrenzen und – falls nötig – mehrzeilig
         // oberhalb der Trennlinie zeichnen (kein Überlauf in die rechte Firmenspalte).
         const senderLineH = lineHeightFor(7, 1.2);
-        const senderLines = wrapText(`${globalContent.company_name || 'Main Textildruck GmbH'} - ${flatAddress}`, senderBlockWidth);
+        const senderLines = wrapText(`${company.name} - ${flatAddress}`, senderBlockWidth);
         let senderY = headerY + logoHeight + 4;
         for (const line of senderLines) {
             doc.text(line, senderBlockX, senderY);
@@ -745,24 +774,24 @@ export const generateInvoice = async (
         doc.setFont(baseFont, "normal");
         const footerColumns: FooterLine[][] = [
             buildFooterColumn(footerCols[0], '', [
-                globalContent?.company_name || shop?.name || '',
-                globalContent?.company_address || '',
-                globalContent?.ceo_name ? `GF: ${globalContent.ceo_name}` : ''
+                company.name,
+                company.address,
+                company.ceo ? `GF: ${company.ceo}` : ''
             ]),
             buildFooterColumn(footerCols[1], 'Kontakt', [
-                globalContent?.contact_email || '',
-                globalContent?.contact_phone || '',
-                invoiceDesign.footer_website || 'www.maintextildruck.com'
+                company.email,
+                company.phone,
+                company.website
             ]),
             buildFooterColumn(footerCols[2], 'Bankverbindung', [
-                globalContent?.bank_name || '',
-                globalContent?.bank_iban ? `IBAN: ${formatIban(globalContent.bank_iban)}` : '',
-                globalContent?.bank_bic ? `BIC: ${globalContent.bank_bic}` : ''
+                company.bank_name,
+                company.bank_iban ? `IBAN: ${formatIban(company.bank_iban)}` : '',
+                company.bank_bic ? `BIC: ${company.bank_bic}` : ''
             ]),
             buildFooterColumn(footerCols[3], 'Register & Steuer', [
-                globalContent?.tax_number ? `Steuer-Nr: ${globalContent.tax_number}` : '',
-                globalContent?.vat_id ? `USt-ID: ${globalContent.vat_id}` : '',
-                globalContent?.commercial_register ? `HRB: ${globalContent.commercial_register}` : ''
+                company.tax_number ? `Steuer-Nr: ${company.tax_number}` : '',
+                company.vat_id ? `USt-ID: ${company.vat_id}` : '',
+                company.commercial_register ? `HRB: ${company.commercial_register}` : ''
             ])
         ];
         // Höchste Spalte bestimmt den Anfang der Fußzeile.

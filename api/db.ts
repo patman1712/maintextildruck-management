@@ -1254,6 +1254,12 @@ try {
     console.log('Migrating database: Adding custom_template_features to shops table');
     db.exec('ALTER TABLE shops ADD COLUMN custom_template_features TEXT');
   }
+  // Eigene Rechnungs-Firmendaten je Shop (JSON). Ist "enabled" gesetzt, erscheinen
+  // diese Daten auf der Rechnung; sonst gelten die globalen Standard-Firmendaten.
+  if (!shopColsTemplate.some(col => col.name === 'invoice_company')) {
+    console.log('Migrating database: Adding invoice_company to shops table');
+    db.exec('ALTER TABLE shops ADD COLUMN invoice_company TEXT');
+  }
 
   // Migration for Customer Numbers
   try {

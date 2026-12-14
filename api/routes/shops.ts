@@ -242,6 +242,7 @@ router.get('/', (req, res) => {
     shops.forEach(shop => {
         if (shop.dhl_config) shop.dhl_config = JSON.parse(shop.dhl_config);
         if (shop.paypal_config) shop.paypal_config = JSON.parse(shop.paypal_config);
+        if (shop.invoice_company) { try { shop.invoice_company = JSON.parse(shop.invoice_company); } catch { /* ungültiges JSON ignorieren */ } }
         if (shop.hero_images) shop.hero_images = normalizeHeroImages(JSON.parse(shop.hero_images));
         hideShopPaypalSecret(shop);
     });
@@ -278,6 +279,7 @@ router.get('/:id', (req, res) => {
     // Parse JSON fields
     if (shop.dhl_config) shop.dhl_config = JSON.parse(shop.dhl_config);
     if (shop.paypal_config) shop.paypal_config = JSON.parse(shop.paypal_config);
+    if (shop.invoice_company) { try { shop.invoice_company = JSON.parse(shop.invoice_company); } catch { /* ungültiges JSON ignorieren */ } }
     if (shop.hero_images) shop.hero_images = JSON.parse(shop.hero_images);
     hideShopPaypalSecret(shop);
 
@@ -880,6 +882,7 @@ router.post('/', (req, res) => {
     if (shop) {
         if (shop.dhl_config) shop.dhl_config = JSON.parse(shop.dhl_config);
         if (shop.paypal_config) shop.paypal_config = JSON.parse(shop.paypal_config);
+        if (shop.invoice_company) { try { shop.invoice_company = JSON.parse(shop.invoice_company); } catch { /* ungültiges JSON ignorieren */ } }
         if (shop.hero_images) shop.hero_images = normalizeHeroImages(JSON.parse(shop.hero_images));
         hideShopPaypalSecret(shop);
     }
@@ -900,6 +903,7 @@ router.put('/:id', (req, res) => {
         notification_email,
         primary_color, secondary_color, template, 
         dhl_config, paypal_config,
+        invoice_company,
         donations_enabled,
         vouchers_enabled,
         custom_shipping_enabled,
@@ -923,7 +927,7 @@ router.put('/:id', (req, res) => {
         const requester = db.prepare('SELECT role FROM users WHERE id = ?').get(voucherRequesterId) as any;
         canEditVouchers = !!requester && requester.role === 'admin';
     }
-    const existingShop = db.prepare('SELECT vouchers_enabled, custom_shipping_enabled, free_shipping_threshold, paypal_config FROM shops WHERE id = ?').get(id) as any;
+    const existingShop = db.prepare('SELECT vouchers_enabled, custom_shipping_enabled, free_shipping_threshold, paypal_config, invoice_company FROM shops WHERE id = ?').get(id) as any;
     const resolvedVouchersEnabled = canEditVouchers
         ? (vouchers_enabled ? 1 : 0)
         : Number(existingShop?.vouchers_enabled || 0);
@@ -958,12 +962,19 @@ router.put('/:id', (req, res) => {
         paypalConfigJson = JSON.stringify(incoming);
     }
 
+    // 🧾 Eigene Rechnungs-Firmendaten des Shops (JSON) oder null = globaler Standard.
+    // 🎟️ Nur ein Administrator darf diese (finanziell/rechtlich relevanten) Daten ändern.
+    const resolvedInvoiceCompanyJson = canEditVouchers
+        ? (invoice_company ? JSON.stringify(invoice_company) : null)
+        : (existingShop?.invoice_company ?? null);
+
     const query = `
       UPDATE shops 
       SET name = ?, domain_slug = ?, custom_domain = ?, logo_url = ?, email_logo_url = ?,
           notification_email = ?,
           primary_color = ?, secondary_color = ?, template = ?, 
           dhl_config = ?, paypal_config = ?,
+          invoice_company = ?,
           donations_enabled = ?,
           vouchers_enabled = ?,
           custom_shipping_enabled = ?,
@@ -992,6 +1003,7 @@ router.put('/:id', (req, res) => {
       template,
       dhl_config ? JSON.stringify(dhl_config) : null,
       paypalConfigJson,
+      resolvedInvoiceCompanyJson,
       donations_enabled ? 1 : 0,
       resolvedVouchersEnabled,
       resolvedCustomShipping,
@@ -1020,6 +1032,7 @@ router.put('/:id', (req, res) => {
     if (shop) {
         if (shop.dhl_config) shop.dhl_config = JSON.parse(shop.dhl_config);
         if (shop.paypal_config) shop.paypal_config = JSON.parse(shop.paypal_config);
+        if (shop.invoice_company) { try { shop.invoice_company = JSON.parse(shop.invoice_company); } catch { /* ungültiges JSON ignorieren */ } }
         if (shop.hero_images) shop.hero_images = normalizeHeroImages(JSON.parse(shop.hero_images));
         hideShopPaypalSecret(shop);
         // Hinweis: Hier bewusst KEIN mergeGlobalShopContent -> der Admin-Editor soll die
