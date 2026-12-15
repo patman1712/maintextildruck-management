@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { useParams, useOutletContext } from 'react-router-dom';
+import { useParams, useOutletContext, useLocation } from 'react-router-dom';
 import { Shop } from '../../store';
 import { ShopTemplate } from './template/templateEngine';
 
@@ -14,7 +14,15 @@ interface ShopContext {
 const EMPTY_CONTACT_FORM = { firstName: '', lastName: '', email: '', subject: '', message: '' };
 
 const ShopContentPage: React.FC = () => {
-    const { pageSlug } = useParams<{ pageSlug: string }>();
+    const { pageSlug: routeSlug } = useParams<{ pageSlug: string }>();
+    const location = useLocation();
+    // Auf Custom-Domains (und bei Footer-Links) sind die Inhaltsseiten OHNE
+    // "/page/"-Präfix erreichbar (z. B. /impressum). In diesem Fall liefert die
+    // Route keinen Parameter – der Slug wird aus dem letzten Pfadsegment gelesen.
+    // Beispiel: /impressum  ⇢ "impressum",  /shop/<id>/agb  ⇢ "agb".
+    const pageSlug = String(
+        routeSlug || location.pathname.replace(/\/+$/, '').split('/').pop() || ''
+    ).toLowerCase();
     const { shop, template, customTemplateActive, templateContext } = useOutletContext<ShopContext>();
 
     const [contactForm, setContactForm] = useState({ ...EMPTY_CONTACT_FORM });

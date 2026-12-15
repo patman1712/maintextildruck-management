@@ -72,6 +72,21 @@ window.fetch = async (input: any, init?: RequestInit) => {
   return originalFetch(input, init);
 };
 
+// Öffentliche Inhaltsseiten-Slugs (Impressum, Datenschutz, …). Diese Seiten sind
+// bewusst OHNE das Präfix "/page/" direkt erreichbar – auf Custom-Domains (z. B.
+// https://gamer.oldschoolhockey.de/impressum) und unter /shop/<id>/impressum –
+// damit Footer-Links aus Custom-Templates, die saubere URLs verwenden, nicht mehr
+// auf die Startseite umgeleitet werden. Die alten /page/<slug>-URLs bleiben gültig.
+const CONTENT_PAGE_SLUGS = [
+  'impressum',
+  'datenschutz',
+  'ueber-uns',
+  'kontakt',
+  'widerrufsrecht',
+  'versand',
+  'agb',
+] as const;
+
 export default function App() {
   const fetchData = useAppStore((state) => state.fetchData);
   const initialLoadTime = useRef(Date.now());
@@ -153,6 +168,10 @@ export default function App() {
                   <Route path="orders" element={<ShopOrdersPage />} />
                   <Route path="orders/:orderId" element={<ShopOrderDetailPage />} />
                   <Route path="page/:pageSlug" element={<ShopContentPage />} />
+                  {/* Inhaltsseiten ohne /page/-Präfix (Custom-Domain + Footer-Links) */}
+                  {CONTENT_PAGE_SLUGS.map((slug) => (
+                    <Route key={slug} path={slug} element={<ShopContentPage />} />
+                  ))}
                   {/* Fallback for shop routes */}
                   <Route path="*" element={<Navigate to="/" replace />} />
                </Route>
@@ -192,6 +211,10 @@ export default function App() {
           <Route path="orders" element={<ShopOrdersPage />} />
           <Route path="orders/:orderId" element={<ShopOrderDetailPage />} />
           <Route path="page/:pageSlug" element={<ShopContentPage />} />
+          {/* Inhaltsseiten ohne /page/-Präfix (z. B. Footer-Links) */}
+          {CONTENT_PAGE_SLUGS.map((slug) => (
+            <Route key={slug} path={slug} element={<ShopContentPage />} />
+          ))}
         </Route>
         
         <Route path="/dashboard" element={
