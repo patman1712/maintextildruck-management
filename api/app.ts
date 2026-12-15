@@ -271,7 +271,8 @@ app.use('/labels', express.static(path.join(path.dirname(UPLOAD_DIR), 'shipping_
 // Serve Custom-Design-Template-Assets (nur statische Dateien, kein HTML/JS ausführbar)
 const ALLOWED_TEMPLATE_ASSET_EXT = new Set([
   '.css', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.ico',
-  '.woff', '.woff2', '.ttf', '.otf', '.eot', '.json', '.txt', '.md'
+  '.woff', '.woff2', '.ttf', '.otf', '.eot', '.json', '.txt', '.md',
+  '.pdf'
 ])
 app.use('/shop-assets', (req: Request, res: Response, next: NextFunction) => {
   const ext = path.extname(req.path).toLowerCase()
@@ -284,8 +285,22 @@ app.use('/shop-assets', (req: Request, res: Response, next: NextFunction) => {
   if (ext === '.svg') {
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
   }
+  // PDFs inline ausliefern (Anzeige im Browser / iframe / object statt Download).
+  // Der Inhalt wird unverändert (binär) durchgereicht, Formularfelder bleiben erhalten.
+  if (ext === '.pdf') {
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', 'inline')
+  }
   next()
-}, express.static(SHOP_TEMPLATES_DIR, { maxAge: '7d' }))
+}, express.static(SHOP_TEMPLATES_DIR, { maxAge: '7d' }), (req: Request, res: Response, next: NextFunction) => {
+  // Fehlendes PDF: echten 404 liefern statt HTML-Fallback (index.html/Startseite).
+  // Andere Asset-Typen behalten ihr bisheriges Verhalten (Weiterleitung zum SPA-Fallback).
+  if (path.extname(req.path).toLowerCase() === '.pdf') {
+    res.status(404).end()
+    return
+  }
+  next()
+})
 
 app.get(['/media/*', '/media'], (req: Request, res: Response, next: NextFunction) => {
   try {

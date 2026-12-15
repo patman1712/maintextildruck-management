@@ -163,9 +163,10 @@ export function renderTemplateToString(
     return escapeHtml(context[key]);
   });
 
-  // e) Relative Asset-Pfade (Bilder, Stylesheets) gegen /shop-assets/<shopId>/ auflösen
+  // e) Relative Asset-Pfade (Bilder, Stylesheets, PDFs) gegen /shop-assets/<shopId>/ auflösen.
+  //    "src" deckt u. a. <iframe> und "data" den <object>-Fall ab (z. B. eingebettete PDFs).
   if (base) {
-    html = html.replace(/\b(href|src|poster|data-src)\s*=\s*"([^"]*)"/gi, (_m, attr: string, val: string) => {
+    html = html.replace(/\b(href|src|poster|data-src|data)\s*=\s*"([^"]*)"/gi, (_m, attr: string, val: string) => {
       return `${attr}="${resolveAssetUrl(val, base)}"`;
     });
   }

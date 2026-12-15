@@ -171,7 +171,8 @@ fs.ensureDirSync(SHOP_TEMPLATES_DIR);
 // Erlaubte Dateitypen im Paket. JavaScript ist bewusst NICHT erlaubt (wird nicht ausgeführt).
 const ALLOWED_PACKAGE_EXT = new Set([
   '.html', '.htm', '.css', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp',
-  '.gif', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.eot', '.txt', '.md'
+  '.gif', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.eot', '.txt', '.md',
+  '.pdf'
 ]);
 
 const packageUpload = multer({
