@@ -6,6 +6,7 @@ import dotenv from 'dotenv'
 import { fileURLToPath } from 'url'
 import path from 'path'
 import fs from 'fs'
+import http from 'http'
 import https from 'https'
 
 // for esm mode
@@ -330,32 +331,62 @@ app.get(['/media/*', '/media'], (req: Request, res: Response, next: NextFunction
     const mediaHost = customer?.shopware_media_host ? String(customer.shopware_media_host).trim() : ''
     if (!mediaHost) return next()
 
-    // Proxy: Anfrage an den echten Shopware-Server weiterleiten mit korrektem Host-Header
+    // Proxy: Anfrage an den echten Shopware-Server weiterleiten mit korrektem Host-Header.
+    // WICHTIG: Der Shopware-Server kann über HTTPS per 301 auf http://<domain>/... umleiten.
+    // Da die Shop-Domain (DNS) auf Railway zeigt, würde ein an den Client weitergereichter
+    // Redirect in einer Endlosschleife enden (alle Bilder weg). Deshalb folgen wir solchen
+    // Upstream-Redirects intern – aber immer gegen den echten Shopware-Host (mediaHost),
+    // wobei nur Protokoll/Port gewechselt werden.
     const targetHost = mediaHost.includes(':') ? mediaHost.split(':')[0] : mediaHost
-    const targetPort = mediaHost.includes(':') ? parseInt(mediaHost.split(':')[1], 10) : 443
+    const defaultPort = mediaHost.includes(':') ? parseInt(mediaHost.split(':')[1], 10) : 443
 
-    const proxyReq = https.request({
-      hostname: targetHost,
-      port: targetPort,
-      path: req.originalUrl,
-      method: req.method,
-      headers: {
-        ...req.headers,
-        host: swHost || host,
-      },
-      rejectUnauthorized: false, // SSL-Zertifikat kann abgelaufen sein (Notfall)
-    }, (proxyRes) => {
-      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers)
-      proxyRes.pipe(res)
-    })
+    const doProxy = (secure: boolean, port: number, reqPath: string, hopsLeft: number): void => {
+      const lib = secure ? https : http
+      const proxyReq = lib.request({
+        hostname: targetHost,
+        port,
+        path: reqPath,
+        method: req.method,
+        headers: {
+          ...req.headers,
+          host: swHost || host,
+          'x-forwarded-proto': secure ? 'https' : 'http',
+        },
+        rejectUnauthorized: false, // SSL-Zertifikat kann abgelaufen sein (Notfall)
+      }, (proxyRes) => {
+        const status = proxyRes.statusCode || 502
+        const location = proxyRes.headers.location
+        if (hopsLeft > 0 && status >= 300 && status < 400 && location) {
+          proxyRes.resume() // Redirect-Body verwerfen
+          try {
+            const next = new URL(location, `${secure ? 'https' : 'http'}://${swHost || host}`)
+            const nextSecure = next.protocol === 'https:'
+            const nextPort = next.port ? parseInt(next.port, 10) : (nextSecure ? 443 : 80)
+            doProxy(nextSecure, nextPort, `${next.pathname}${next.search}`, hopsLeft - 1)
+            return
+          } catch {
+            // Ungültiges Redirect-Ziel: Originalantwort unverändert durchreichen.
+          }
+        }
+        res.writeHead(status, proxyRes.headers)
+        proxyRes.pipe(res)
+      })
 
-    proxyReq.on('error', () => {
-      if (!res.headersSent) {
-        res.status(502).send('Bad Gateway')
+      proxyReq.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).send('Bad Gateway')
+        }
+      })
+
+      // GET/HEAD haben keinen Body; sonst Request-Body weiterleiten.
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        proxyReq.end()
+      } else {
+        req.pipe(proxyReq)
       }
-    })
+    }
 
-    req.pipe(proxyReq)
+    doProxy(true, defaultPort, req.originalUrl, 3)
   } catch {
     next()
   }
