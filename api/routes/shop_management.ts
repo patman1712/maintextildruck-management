@@ -569,7 +569,11 @@ const escapeXml = (unsafe: string) => {
 const safeCategory = (category: any) => {
   if (!category) return category;
   const { password_hash, ...publicFields } = category;
-  return { ...publicFields, is_password_protected: Boolean(password_hash) };
+  return {
+    ...publicFields,
+    is_password_protected: Boolean(password_hash),
+    is_hidden: category.is_hidden === 1 || category.is_hidden === true,
+  };
 };
 
 router.get('/:shopId/categories', (req, res) => {
@@ -585,7 +589,7 @@ router.get('/:shopId/categories', (req, res) => {
 router.post('/:shopId/categories', (req, res) => {
   try {
     const { shopId } = req.params;
-    const { name, slug, description, image_url, sort_order, parent_id, password } = req.body;
+    const { name, slug, description, image_url, sort_order, parent_id, password, is_hidden } = req.body;
     const normalizedPassword = typeof password === 'string' ? password.trim() : '';
     if (normalizedPassword && normalizedPassword.length < 4) {
       return res.status(400).json({ success: false, error: 'Das Kategoriepasswort muss mindestens 4 Zeichen lang sein.' });
@@ -593,11 +597,12 @@ router.post('/:shopId/categories', (req, res) => {
     const id = crypto.randomUUID();
 
     db.prepare(`
-      INSERT INTO shop_categories (id, shop_id, name, slug, description, image_url, sort_order, parent_id, password_hash)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO shop_categories (id, shop_id, name, slug, description, image_url, sort_order, parent_id, password_hash, is_hidden)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, shopId, name, slug, description, image_url, sort_order || 0,
-      parent_id || null, normalizedPassword ? hashCategoryPassword(normalizedPassword) : null
+      parent_id || null, normalizedPassword ? hashCategoryPassword(normalizedPassword) : null,
+      is_hidden === true || is_hidden === 1 ? 1 : 0
     );
 
     const category = db.prepare('SELECT * FROM shop_categories WHERE id = ?').get(id);
@@ -643,7 +648,7 @@ router.put('/:shopId/categories/reorder', (req, res) => {
 router.put('/:shopId/categories/:id', (req, res) => {
   try {
     const { shopId, id } = req.params;
-    const { name, slug, description, image_url, sort_order, parent_id, password, remove_password } = req.body;
+    const { name, slug, description, image_url, sort_order, parent_id, password, remove_password, is_hidden } = req.body;
     const normalizedPassword = typeof password === 'string' ? password.trim() : '';
     if (normalizedPassword && normalizedPassword.length < 4) {
       return res.status(400).json({ success: false, error: 'Das Kategoriepasswort muss mindestens 4 Zeichen lang sein.' });
@@ -652,6 +657,7 @@ router.put('/:shopId/categories/:id', (req, res) => {
     db.prepare(`
       UPDATE shop_categories
       SET name = ?, slug = ?, description = ?, image_url = ?, sort_order = ?, parent_id = ?,
+          is_hidden = ?,
           password_hash = CASE
             WHEN ? <> '' THEN ?
             WHEN ? = 1 THEN NULL
@@ -660,6 +666,7 @@ router.put('/:shopId/categories/:id', (req, res) => {
       WHERE id = ? AND shop_id = ?
     `).run(
       name, slug, description, image_url, sort_order, parent_id || null,
+      is_hidden === true || is_hidden === 1 ? 1 : 0,
       normalizedPassword, normalizedPassword ? hashCategoryPassword(normalizedPassword) : null,
       remove_password ? 1 : 0, id, shopId
     );

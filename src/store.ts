@@ -234,6 +234,8 @@ export interface ShopCategory {
   sort_order: number;
   parent_id?: string | null;
   is_password_protected?: boolean;
+  /** Aus der Navigation ausgeblendet (Direktlink bleibt erreichbar). */
+  is_hidden?: boolean;
   access_granted?: boolean;
   /** Optionale Produkte der Kategorie (nur bei aktiviertem Custom-Design-Feature). */
   featured_products?: any[];

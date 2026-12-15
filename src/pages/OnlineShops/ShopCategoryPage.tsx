@@ -120,8 +120,9 @@ const ShopCategoryPage: React.FC = () => {
     }
   };
   
-  // Sidebar logic: Get top level categories
-  const topLevelCategories = categories.filter(c => !c.parent_id).sort((a, b) => a.sort_order - b.sort_order);
+  // Sidebar logic: Get top level categories (ausgeblendete Kategorien erscheinen
+  // nicht in der Navigation, bleiben aber über ihren Direktlink erreichbar).
+  const topLevelCategories = categories.filter(c => !c.parent_id && !c.is_hidden).sort((a, b) => a.sort_order - b.sort_order);
 
   useEffect(() => {
     const fetchProducts = async () => {
@@ -273,7 +274,7 @@ const ShopCategoryPage: React.FC = () => {
                         {/* Show children if active */}
                         {isActive && (
                             <ul className="pl-4 mt-1 space-y-1 border-l border-slate-200 ml-1">
-                                {categories.filter(sub => sub.parent_id === cat.id).map(sub => (
+                                {categories.filter(sub => sub.parent_id === cat.id && !sub.is_hidden).map(sub => (
                                     <li key={sub.id}>
                                         <Link 
                                             to={`${shopBaseUrl}/category/${sub.slug}`}

@@ -301,6 +301,11 @@ try {
   if (!shopCategoryCols.some(col => col.name === 'password_hash')) {
     db.exec('ALTER TABLE shop_categories ADD COLUMN password_hash TEXT');
   }
+  // Optionale Ausblendung aus der Navigation (Menüleiste/Seitenleiste). Die
+  // Kategorie bleibt über ihren Direktlink erreichbar.
+  if (!shopCategoryCols.some(col => col.name === 'is_hidden')) {
+    db.exec('ALTER TABLE shop_categories ADD COLUMN is_hidden INTEGER DEFAULT 0');
+  }
 } catch (error) {
   console.error('Migration error (shop_categories password_hash):', error);
 }

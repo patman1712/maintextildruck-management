@@ -318,6 +318,8 @@ router.get('/:id/categories', (req, res) => {
       return {
         ...safeCategory,
         is_password_protected: Boolean(password_hash),
+        // Aus der Navigation ausgeblendet, aber weiterhin über den Direktlink erreichbar.
+        is_hidden: category.is_hidden === 1 || category.is_hidden === true,
         access_granted: !password_hash || hasCategoryAccess(category.id, access)
       };
     });

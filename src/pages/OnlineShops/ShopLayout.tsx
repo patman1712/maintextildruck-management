@@ -291,7 +291,9 @@ const ShopLayout: React.FC = () => {
 
   const navCategories = useMemo(
     () => categories
-      .filter(c => !c.parent_id)
+      // Aus der Navigation ausgeblendete Kategorien erscheinen nicht im Menü
+      // (Template-{{#categories}}), bleiben aber über ihren Direktlink erreichbar.
+      .filter(c => !c.parent_id && !c.is_hidden)
       .sort((a, b) => a.sort_order - b.sort_order)
       .map(c => ({
         name: c.name,
@@ -346,9 +348,9 @@ const ShopLayout: React.FC = () => {
   const primaryColor = shop.primary_color || '#000000';
   const secondaryColor = shop.secondary_color || '#ffffff';
 
-  // Helper to build category tree
-  const topLevelCategories = categories.filter(c => !c.parent_id).sort((a, b) => a.sort_order - b.sort_order);
-  const getSubCategories = (parentId: string) => categories.filter(c => c.parent_id === parentId).sort((a, b) => a.sort_order - b.sort_order);
+  // Helper to build category tree (ausgeblendete Kategorien erscheinen nicht im Menü)
+  const topLevelCategories = categories.filter(c => !c.parent_id && !c.is_hidden).sort((a, b) => a.sort_order - b.sort_order);
+  const getSubCategories = (parentId: string) => categories.filter(c => c.parent_id === parentId && !c.is_hidden).sort((a, b) => a.sort_order - b.sort_order);
 
   // shopBaseUrl is already defined above
 

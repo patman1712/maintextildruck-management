@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAppStore, Shop, Product, ShopCategory, ShopProductAssignment } from '../../../store';
-import { ArrowLeft, ShoppingBag, Layers, Layout, Save, Plus, Trash2, ExternalLink, Image as ImageIcon, Search, CheckCircle, X, Edit2, Users, Mail, Phone, MapPin, Calendar, User, Building, Truck, Key, RefreshCw, Zap, FileText, Lock, Unlock, Eye, Heart, Copy, GripVertical, Send, CreditCard, Bell, ChevronUp, ChevronDown, Star, Upload, Download } from 'lucide-react';
+import { ArrowLeft, ShoppingBag, Layers, Layout, Save, Plus, Trash2, ExternalLink, Image as ImageIcon, Search, CheckCircle, X, Edit2, Users, Mail, Phone, MapPin, Calendar, User, Building, Truck, Key, RefreshCw, Zap, FileText, Lock, Unlock, Eye, EyeOff, Heart, Copy, GripVertical, Send, CreditCard, Bell, ChevronUp, ChevronDown, Star, Upload, Download } from 'lucide-react';
 import ProductEditorModal from './ProductEditorModal';
 import LegalTextEditor from './LegalTextEditor';
 import { SAMPLE_TEMPLATE } from '../template/templateEngine';
@@ -150,7 +150,7 @@ const ShopDashboard: React.FC = () => {
   
   // Forms
   const [newCategory, setNewCategory] = useState({
-    name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false
+    name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false, is_hidden: false
   });
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [assignProductSearch, setAssignProductSearch] = useState('');
@@ -736,13 +736,14 @@ const ShopDashboard: React.FC = () => {
                 parent_id: newCategory.parent_id || null,
                 image_url: newCategory.image_url || null,
                 password: newCategory.password || undefined,
-                remove_password: newCategory.remove_password
+                remove_password: newCategory.remove_password,
+                is_hidden: newCategory.is_hidden
             })
           });
           const data = await res.json();
           if (data.success) {
               setCategories(categories.map(c => c.id === editingCategoryId ? data.data : c));
-              setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false });
+              setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false, is_hidden: false });
               setEditingCategoryId(null);
           }
       } else {
@@ -755,13 +756,14 @@ const ShopDashboard: React.FC = () => {
                 slug: newCategory.slug || newCategory.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
                 parent_id: newCategory.parent_id || null,
                 image_url: newCategory.image_url || null,
-                password: newCategory.password || undefined
+                password: newCategory.password || undefined,
+                is_hidden: newCategory.is_hidden
             })
           });
           const data = await res.json();
           if (data.success) {
               setCategories([...categories, data.data]);
-              setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false });
+              setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false, is_hidden: false });
           }
       }
     } catch (e) { console.error(e); }
@@ -773,6 +775,27 @@ const ShopDashboard: React.FC = () => {
       await fetch(`/api/shop-management/${shopId}/categories/${id}`, { method: 'DELETE' });
       setCategories(categories.filter(c => c.id !== id));
     } catch (e) { console.error(e); }
+  };
+
+  // Baut die öffentliche URL einer Kategorie – bevorzugt die eigene Domain,
+  // sonst die Standard-Adresse /shop/<slug>.
+  const buildCategoryShareUrl = (slug: string): string => {
+    const customDomain = (shop as any)?.custom_domain as string | undefined;
+    const base = customDomain
+      ? (customDomain.startsWith('http') ? customDomain : `https://${customDomain}`)
+      : `${window.location.origin}/shop/${shop?.domain_slug || shopId || ''}`;
+    return `${base.replace(/\/$/, '')}/category/${slug}`;
+  };
+
+  // Kopiert den Direktlink der Kategorie in die Zwischenablage, damit er z. B.
+  // für ausgeblendete Kategorien gezielt weitergegeben werden kann.
+  const handleCopyCategoryLink = async (slug: string) => {
+    const url = buildCategoryShareUrl(slug);
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      window.prompt('Kategorie-Link kopieren:', url);
+    }
   };
 
   const reorderCategoryGroup = async (parentId: string | null, orderedIds: string[]) => {
@@ -2827,6 +2850,14 @@ const ShopDashboard: React.FC = () => {
                                         Passwortschutz entfernen
                                     </label>
                                 )}
+                                <label className="flex items-center gap-2 text-sm text-slate-600">
+                                    <input
+                                        type="checkbox"
+                                        checked={newCategory.is_hidden}
+                                        onChange={(e) => setNewCategory({ ...newCategory, is_hidden: e.target.checked })}
+                                    />
+                                    In der Navigation verbergen (nur per Direktlink erreichbar)
+                                </label>
                             </div>
                         </div>
                         <div className="flex gap-2">
@@ -2837,7 +2868,7 @@ const ShopDashboard: React.FC = () => {
                                 <button 
                                     onClick={() => {
                                         setEditingCategoryId(null);
-                                        setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false });
+                                        setNewCategory({ name: '', slug: '', parent_id: '', image_url: '', password: '', remove_password: false, is_hidden: false });
                                     }} 
                                     className="bg-slate-100 text-slate-600 px-4 py-2 h-10 rounded-lg hover:bg-slate-200 mb-0.5"
                                 >
@@ -2871,13 +2902,21 @@ const ShopDashboard: React.FC = () => {
                                             <GripVertical size={18} className="text-slate-300 shrink-0" />
                                             <span className="font-bold text-slate-800 truncate">{cat.name}</span>
                                             {cat.is_password_protected && <Lock size={14} className="shrink-0 text-amber-600" aria-label="Passwortgeschützt" />}
+                                            {cat.is_hidden && <EyeOff size={14} className="shrink-0 text-slate-400" aria-label="In Navigation ausgeblendet" />}
                                         </div>
                                         <div className="flex items-center space-x-2">
                                             <span className="text-xs text-slate-400 font-mono bg-white px-2 py-1 rounded border border-slate-200">/{cat.slug}</span>
                                             <button 
+                                                onClick={() => handleCopyCategoryLink(cat.slug)}
+                                                className="text-slate-400 hover:text-slate-700 p-1"
+                                                title="Kategorie-Link kopieren"
+                                            >
+                                                <Copy size={18} />
+                                            </button>
+                                            <button 
                                                 onClick={() => {
                                                     setEditingCategoryId(cat.id);
-                                                    setNewCategory({ name: cat.name, slug: cat.slug, parent_id: cat.parent_id || '', image_url: cat.image_url || '', password: '', remove_password: false });
+                                                    setNewCategory({ name: cat.name, slug: cat.slug, parent_id: cat.parent_id || '', image_url: cat.image_url || '', password: '', remove_password: false, is_hidden: !!cat.is_hidden });
                                                     categoryFormRef.current?.scrollIntoView({ behavior: 'smooth' });
                                                 }} 
                                                 disabled={isShopOperator && !canEditCategories}
@@ -2913,13 +2952,21 @@ const ShopDashboard: React.FC = () => {
                                                     ) : <div className="w-8 h-8 bg-slate-50 rounded border border-slate-100" />}
                                                     <span className="font-medium text-slate-600 truncate">{sub.name}</span>
                                                     {sub.is_password_protected && <Lock size={13} className="shrink-0 text-amber-600" aria-label="Passwortgeschützt" />}
+                                                    {sub.is_hidden && <EyeOff size={13} className="shrink-0 text-slate-400" aria-label="In Navigation ausgeblendet" />}
                                                 </div>
                                                 <div className="flex items-center space-x-2">
                                                     <span className="text-xs text-slate-400 font-mono bg-slate-50 px-2 py-0.5 rounded">/{sub.slug}</span>
                                                     <button 
+                                                        onClick={() => handleCopyCategoryLink(sub.slug)}
+                                                        className="text-slate-300 hover:text-slate-700 p-1"
+                                                        title="Kategorie-Link kopieren"
+                                                    >
+                                                        <Copy size={16} />
+                                                    </button>
+                                                    <button 
                                                         onClick={() => {
                                                             setEditingCategoryId(sub.id);
-                                                            setNewCategory({ name: sub.name, slug: sub.slug, parent_id: sub.parent_id || '', image_url: sub.image_url || '', password: '', remove_password: false });
+                                                            setNewCategory({ name: sub.name, slug: sub.slug, parent_id: sub.parent_id || '', image_url: sub.image_url || '', password: '', remove_password: false, is_hidden: !!sub.is_hidden });
                                                             categoryFormRef.current?.scrollIntoView({ behavior: 'smooth' });
                                                         }} 
                                                         disabled={isShopOperator && !canEditCategories}
