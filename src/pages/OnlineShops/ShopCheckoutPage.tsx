@@ -242,19 +242,19 @@ const ShopCheckoutPage: React.FC = () => {
     !!address.city &&
     (!isGuest || isEmailValid);
 
-  const handlePlaceOrder = async (transactionId?: string) => {
+  const handlePlaceOrder = async (transactionId?: string): Promise<boolean> => {
     if (!guestCheckoutEnabled && !currentCustomer) {
       const msg = 'Gastbestellungen sind in diesem Shop deaktiviert. Bitte einloggen oder registrieren.';
       setError(msg);
       alert(msg);
-      return;
+      return false;
     }
     // AGB-/Datenschutz-Zustimmung ist Pflicht (zusätzlich zur serverseitigen Prüfung).
     if (!agbAccepted) {
       const msg = 'Bitte bestätigen Sie die AGB und die Datenschutzerklärung, um die Bestellung abzuschließen.';
       setError(msg);
       alert(msg);
-      return;
+      return false;
     }
     console.log('Place order clicked');
     setLoading(true);
@@ -291,16 +291,19 @@ const ShopCheckoutPage: React.FC = () => {
         if (successToken) {
           navigate(`${shopBaseUrl}/order-success/${successToken}`, { replace: true });
         }
+        return true;
       } else {
         const errorMsg = data.error || 'Fehler beim Aufgeben der Bestellung.';
         setError(errorMsg);
         alert(errorMsg);
+        return false;
       }
     } catch (err: any) {
       console.error('Order error:', err);
       const errorMsg = 'Ein technischer Fehler ist aufgetreten: ' + err.message;
       setError(errorMsg);
       alert(errorMsg);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -721,7 +724,14 @@ const ShopCheckoutPage: React.FC = () => {
                                         });
                                         const json = await res.json();
                                         if (json.success) {
-                                            await handlePlaceOrder(data.orderID);
+                                            const placed = await handlePlaceOrder(data.orderID);
+                                            // Zahlung erfolgreich, Bestellung aber nicht angelegt: nicht still scheitern.
+                                            // Warenkorb bleibt erhalten, der Kunde wird klar informiert (inkl. Transaktions-ID).
+                                            if (!placed) {
+                                                const msg = `Die Zahlung wurde durchgeführt (PayPal-Transaktion ${data.orderID}), die Bestellung konnte jedoch nicht abgeschlossen werden. Bitte kontaktieren Sie den Shop unter Angabe dieser Transaktions-ID.`;
+                                                setError(msg);
+                                                alert(msg);
+                                            }
                                         } else {
                                             setError('Zahlung fehlgeschlagen: ' + (json.error?.message || 'Unknown error'));
                                         }
