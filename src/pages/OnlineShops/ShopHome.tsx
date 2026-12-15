@@ -44,7 +44,11 @@ const ShopHome: React.FC = () => {
   useEffect(() => {
     const fetchProducts = async () => {
       try {
-        const res = await fetch(`/api/shops/${shop.id}/products?featured_only=true&limit=12`, {
+        // `home_top=true` aktiviert die optionale Startseiten-Auswahl (12 teuerste
+        // verfügbare Produkte aus allen Kategorien). Der Server wendet sie NUR an,
+        // wenn das Custom Design das Feature "home_top_products" aktiviert hat –
+        // alle anderen Shops bleiben unverändert.
+        const res = await fetch(`/api/shops/${shop.id}/products?featured_only=true&home_top=true&limit=12`, {
             cache: 'no-store',
             headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id) }
         });

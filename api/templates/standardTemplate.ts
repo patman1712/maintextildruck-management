@@ -744,6 +744,10 @@ export const STANDARD_TEMPLATE_MANIFEST = `{
       "sort": "price_desc",
       "available_only": true
     },
+    "home_top_products": {
+      "enabled": false,
+      "limit": 12
+    },
     "block_sold_out_product_details": {
       "enabled": false
     }
@@ -1082,6 +1086,10 @@ Feature-Konfiguration (manifest.json) – OPTIONAL:
           "sort": "price_desc",
           "available_only": true
         },
+        "home_top_products": {
+          "enabled": true,
+          "limit": 12
+        },
         "block_sold_out_product_details": {
           "enabled": true
         }
@@ -1093,6 +1101,20 @@ Feature-Konfiguration (manifest.json) – OPTIONAL:
     limit           Maximale Produkte pro Kategorie (1–12; Standard 3).
     sort            price_desc | price_asc | newest | oldest
     available_only  true = ausverkaufte/nicht bestellbare Produkte ausblenden.
+
+  home_top_products – Produktauswahl der Startseite:
+    enabled         true/false. Nur bei true gilt das folgende Verhalten; ohne
+                    Aktivierung (oder ohne manifest.json) bleibt die Startseite
+                    exakt wie bisher.
+    limit           Anzahl der Produkte (1–12; Standard 12).
+
+    Bei enabled = true zeigt die Startseite die (limit) TEUERSTEN VERFÜGBAREN
+    Produkte aus ALLEN Kategorien, absteigend nach dem tatsächlichen Preis
+    (Verkaufspreis der Zuordnung). Ausverkaufte Produkte werden ausgeblendet –
+    wird ein Produkt verkauft (Lager 0), rückt automatisch das nächste
+    verfügbare Produkt nach. Es werden KEINE neuen Komponenten oder
+    Template-Platzhalter benötigt: Die bestehende Schleife {{#products}} der
+    Startseite wird unverändert wiederverwendet.
 
   block_sold_out_product_details – ausverkaufte Produkte schützen:
     enabled         true/false. Nur bei true gilt das folgende Verhalten; ohne

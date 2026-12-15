@@ -11,7 +11,7 @@ import {
   issueCategoryAccessToken,
   verifyCategoryPassword
 } from '../services/shopCategoryAccess.js';
-import { readCategoryFeaturedConfig, readBlockSoldOutProductDetailsConfig, type CategoryFeaturedProductsConfig } from '../services/designFeatures.js';
+import { readCategoryFeaturedConfig, readBlockSoldOutProductDetailsConfig, readHomeTopProductsConfig, type CategoryFeaturedProductsConfig } from '../services/designFeatures.js';
 import { decorateWithStock } from '../services/stock.js';
 import { parsePickupOptions } from '../services/pickup.js';
 
@@ -382,6 +382,7 @@ router.get('/:id/products', (req, res) => {
     const { id } = req.params;
     const limit = req.query.limit ? parseInt(req.query.limit as string) : null;
     const featuredOnly = req.query.featured_only === 'true';
+    const homeTopRequested = req.query.home_top === 'true';
     let shopId = id;
 
     // Resolve slug if needed
@@ -390,6 +391,17 @@ router.get('/:id/products', (req, res) => {
         if (!shop) return res.status(404).json({ success: false, error: 'Shop not found' });
         shopId = shop.id;
     }
+
+    // Optionale Startseiten-Auswahl (Feature "home_top_products"): nur wenn das
+    // Custom Design dieses Feature aktiviert hat. Sonst verhält sich die Route
+    // exakt wie bisher (featured_only / Standard-Sortierung) – andere Shops bleiben
+    // unverändert.
+    const shopFeatureRow = db.prepare(
+        'SELECT custom_template_enabled, custom_template_features FROM shops WHERE id = ?'
+    ).get(shopId) as any;
+    const homeTopConfig = homeTopRequested && shopFeatureRow && Number(shopFeatureRow.custom_template_enabled) === 1
+        ? readHomeTopProductsConfig(shopFeatureRow)
+        : null;
 
     // Join with customer_products to get details, and shop_categories for filtering
     let query = `
@@ -418,21 +430,34 @@ router.get('/:id/products', (req, res) => {
       JOIN customer_products cp ON spa.product_id = cp.id
       LEFT JOIN shop_categories sc ON spa.category_id = sc.id
       WHERE spa.shop_id = ? AND (spa.is_active = 1 OR spa.is_active IS NULL)
-      ${featuredOnly ? 'AND spa.is_featured = 1' : ''}
-      ORDER BY spa.sort_order ASC, cp.name ASC
+      ${featuredOnly && !homeTopConfig ? 'AND spa.is_featured = 1' : ''}
+      ORDER BY ${homeTopConfig ? 'spa.price DESC, cp.name ASC' : 'spa.sort_order ASC, cp.name ASC'}
     `;
 
-    if (limit) {
+    if (limit && !homeTopConfig) {
         query += ` LIMIT ${limit}`;
     }
 
-    const products = db.prepare(query).all(shopId) as any[];
+    let products = db.prepare(query).all(shopId) as any[];
 
     console.log(`Fetched ${products.length} active products for shop ${shopId}`);
 
     // Zentrale Bestandsberechnung: verfügbar = Gesamtbestand − Verkäufe − Reservierungen.
     // `available` ist ein echter Boolean und wird bei jeder Anfrage frisch berechnet.
     decorateWithStock(shopId, products);
+
+    // Feature "home_top_products": Auswahl der teuersten VERFÜGBAREN Produkte über
+    // ALLE Kategorien hinweg, absteigend nach tatsächlichem Preis. Ausverkaufte
+    // Produkte werden ausgeblendet, sodass nach einem Verkauf automatisch das
+    // nächste verfügbare Produkt nachrückt. Die Kategorie-Zugriffssperre wird vor
+    // der Begrenzung angewendet, damit gesperrte Produkte keine Plätze belegen.
+    if (homeTopConfig) {
+        const access = categoryAccessFromRequest(req);
+        const visible = filterProductsByCategoryAccess(shopId, products, access);
+        products = visible
+            .filter((p: any) => p.available !== false)
+            .slice(0, homeTopConfig.limit);
+    }
 
     // Fetch files for these products.
     // Logic: Use shop_product_images if available, otherwise fallback to customer_product_files.
