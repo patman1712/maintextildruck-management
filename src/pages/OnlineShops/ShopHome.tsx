@@ -7,6 +7,7 @@ import { ProductTile } from './components/ProductTile';
 import { toAbsoluteMediaUrl } from './mediaUrl';
 import { ShopTemplate } from './template/templateEngine';
 import { categoryAccessHeaders } from './categoryAccess';
+import { stockHoldHeaders } from './stockHold';
 
 interface ShopContext {
   shop: Shop;
@@ -50,7 +51,7 @@ const ShopHome: React.FC = () => {
         // alle anderen Shops bleiben unverändert.
         const res = await fetch(`/api/shops/${shop.id}/products?featured_only=true&home_top=true&limit=12`, {
             cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id) }
+            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id), ...stockHoldHeaders(shop.id) }
         });
         const data = await res.json();
         if (data.success) {

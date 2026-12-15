@@ -320,6 +320,24 @@ db.exec(`
   )
 `);
 
+// Kurzzeitige Bestandsreservierungen (Warenkorb/Checkout-Holds).
+// Verhindern, dass der letzte verfügbare Artikel (z. B. Bestand 1) gleichzeitig
+// mehrfach in den Checkout/ zur Bestellung gelangt. Reservierungen laufen nach
+// kurzer Zeit automatisch ab, damit kein Bestand dauerhaft blockiert bleibt.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS shop_stock_reservations (
+    id TEXT PRIMARY KEY,
+    shop_id TEXT NOT NULL,
+    assignment_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 0,
+    session_token TEXT NOT NULL,
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_stock_reservations_lookup ON shop_stock_reservations(shop_id, assignment_id, expires_at)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_stock_reservations_token ON shop_stock_reservations(session_token)`);
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS shop_product_assignment_categories (
     id TEXT PRIMARY KEY,

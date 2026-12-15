@@ -1,5 +1,6 @@
 
 import { create } from 'zustand';
+import { getStockToken } from './pages/OnlineShops/stockHold';
 
 export interface ShopCustomer {
   id: string;
@@ -98,6 +99,9 @@ export async function validateCartWithServer(
           quantity: i.quantity,
           name: i.name,
         })),
+        // Sitzungs-Token, damit die EIGENE Checkout-Reservierung nicht gegen
+        // den Kunden selbst zählt.
+        stockToken: getStockToken(shopId),
       }),
     });
     const data = await res.json().catch(() => null);

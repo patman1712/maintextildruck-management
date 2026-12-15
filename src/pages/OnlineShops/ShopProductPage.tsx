@@ -7,6 +7,7 @@ import { useShopStore, CartItem, validateCartWithServer } from '../../shopStore'
 import { toAbsoluteMediaUrl } from './mediaUrl';
 import { ShopTemplate } from './template/templateEngine';
 import { categoryAccessHeaders } from './categoryAccess';
+import { stockHoldHeaders } from './stockHold';
 
 interface ShopContext {
   shop: Shop;
@@ -372,7 +373,7 @@ const ShopProductPage: React.FC = () => {
       try {
         const res = await fetch(`/api/shops/${shop.id}/products`, {
             cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id) }
+            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id), ...stockHoldHeaders(shop.id) }
         });
         const data = await res.json();
         if (data.success) {

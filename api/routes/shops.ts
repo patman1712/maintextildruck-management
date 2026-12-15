@@ -1,5 +1,5 @@
 
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import db from '../db.js';
 import crypto from 'crypto';
 import { sendShopContactMessage, DEFAULT_SHOP_CONTACT_RECIPIENT } from '../services/email.js';
@@ -18,6 +18,17 @@ import { parsePickupOptions } from '../services/pickup.js';
 const router = Router();
 
 /**
+ * Sitzungs-Token für Checkout-Reservierungen aus dem Request lesen.
+ * Damit wird die EIGENE kurzeitige Reservierung eines Kunden beim Durchsuchen
+ * des Shops nicht als "ausverkauft" angezeigt (nur fremde Reservierungen zählen).
+ */
+function stockTokenFromRequest(req: Request): string | null {
+  const header = req.headers['x-stock-token'];
+  const value = Array.isArray(header) ? header[0] : header;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
  * Ermittelt für jeden übergebenen Kategorien-Datensatz (optional) die
  * "featured_products" – die Produkte der Kategorie gemäß der im Custom-Design
  * hinterlegten Feature-Konfiguration. Alle Abfragen sind gebündelt (keine
@@ -28,7 +39,8 @@ function attachFeaturedProducts(
   categories: any[],
   config: CategoryFeaturedProductsConfig,
   protectedCategoryIds: Set<string>,
-  excludeSoldOut = false
+  excludeSoldOut = false,
+  excludeStockToken: string | null = null
 ): void {
   const products = db.prepare(`
     SELECT
@@ -48,7 +60,7 @@ function attachFeaturedProducts(
   `).all(shopId) as any[];
 
   // Zentrale Bestandsberechnung (verfügbar = Gesamtbestand − Verkäufe − Reservierungen).
-  decorateWithStock(shopId, products);
+  decorateWithStock(shopId, products, excludeStockToken);
 
   if (products.length === 0) {
     categories.forEach((c) => { c.featured_products = []; });
@@ -338,7 +350,7 @@ router.get('/:id/categories', (req, res) => {
             .filter(c => c.password_hash && !hasCategoryAccess(c.id, access))
             .map(c => c.id)
         );
-        attachFeaturedProducts(shopId, data, featuredConfig, protectedCategoryIds, excludeSoldOut);
+        attachFeaturedProducts(shopId, data, featuredConfig, protectedCategoryIds, excludeSoldOut, stockTokenFromRequest(req));
       }
     }
 
@@ -446,7 +458,7 @@ router.get('/:id/products', (req, res) => {
 
     // Zentrale Bestandsberechnung: verfügbar = Gesamtbestand − Verkäufe − Reservierungen.
     // `available` ist ein echter Boolean und wird bei jeder Anfrage frisch berechnet.
-    decorateWithStock(shopId, products);
+    decorateWithStock(shopId, products, stockTokenFromRequest(req));
 
     // Feature "home_top_products": Auswahl der teuersten VERFÜGBAREN Produkte über
     // ALLE Kategorien hinweg, absteigend nach tatsächlichem Preis. Ausverkaufte
@@ -638,7 +650,7 @@ router.get('/:id/search', (req, res) => {
     const products = db.prepare(sql).all(shopId, searchTerm, searchTerm, searchTerm) as any[];
 
     // Zentrale Bestandsberechnung (gleiche Logik wie alle anderen Shopbereiche).
-    decorateWithStock(shopId, products);
+    decorateWithStock(shopId, products, stockTokenFromRequest(req));
 
     // Fetch images for these products (simplified for search results)
     const productIds = products.map((p: any) => p.product_id);

@@ -12,7 +12,7 @@ import { validateVoucherForShop } from '../services/vouchers.js';
 import { withResolvedItemImages } from '../services/orderImages.js';
 import { buildOrderSuccessPayload } from '../services/orderSuccess.js';
 import { canAccessAssignmentCategories, categoryAccessFromRequest } from '../services/shopCategoryAccess.js';
-import { checkAssignmentAvailability, getAssignmentStock, decorateWithStock, clampQty } from '../services/stock.js';
+import { checkAssignmentAvailability, getAssignmentStock, decorateWithStock, clampQty, reserveStockForToken, releaseStockForToken, getReservationExpiry } from '../services/stock.js';
 import { pickPickupOption } from '../services/pickup.js';
 
 const router = Router();
@@ -994,6 +994,9 @@ router.post('/:shopId/cart/validate', (req, res) => {
     res.set('Pragma', 'no-cache');
 
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    // Sitzungs-Token, damit die EIGENE Checkout-Reservierung nicht gegen den
+    // Kunden selbst zählt (er soll den von ihm gehaltenen Artikel kaufen können).
+    const stockToken = typeof req.body?.stockToken === 'string' ? req.body.stockToken.trim() : '';
 
     // Angefragte Menge je Assignment aggregieren (gleicher Artikel in mehreren Zeilen),
     // damit auch wiederholtes Hinzufügen korrekt begrenzt wird.
@@ -1024,7 +1027,7 @@ router.post('/:shopId/cart/validate', (req, res) => {
     let ok = true;
     const results: any[] = [];
     for (const [assignmentId, info] of requestedByAssignment) {
-      const stock = getAssignmentStock(shopId, assignmentId);
+      const stock = getAssignmentStock(shopId, assignmentId, stockToken || null);
       const sufficient = !stock.stock_enabled || stock.stock_available >= info.qty;
       if (!sufficient) ok = false;
       results.push({
@@ -1038,6 +1041,51 @@ router.post('/:shopId/cart/validate', (req, res) => {
     results.push(...unresolved);
 
     res.json({ success: true, ok, data: results });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Checkout-Reservierung: hält die Artikel einer Checkout-Sitzung kurzzeitig (15 Min),
+// damit knapper Bestand (z. B. nur 1 Trikot) nicht gleichzeitig mehrfach verkauft wird.
+// Läuft automatisch ab und gibt den Bestand dann wieder frei.
+router.post('/:shopId/stock/reserve', (req, res) => {
+  try {
+    const shopId = resolveShopId(req.params.shopId);
+    if (!shopId) return res.status(404).json({ success: false, error: 'Shop nicht gefunden.' });
+
+    res.set('Cache-Control', 'no-store');
+    res.set('Pragma', 'no-cache');
+
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!token) return res.status(400).json({ success: false, error: 'Kein Sitzungs-Token übergeben.' });
+
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const result = reserveStockForToken(shopId, token, items);
+    if (!result.ok) {
+      const names = result.unavailable.map((u) => u.name || 'Artikel').join(', ');
+      return res.json({
+        success: true,
+        ok: false,
+        expiresAt: null,
+        unavailable: result.unavailable,
+        error: `Leider nicht mehr verfügbar: ${names || 'Artikel'}`,
+      });
+    }
+    res.json({ success: true, ok: true, expiresAt: result.expiresAt, unavailable: [] });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Reservierung einer Checkout-Sitzung freigeben (z. B. Warenkorb geleert / verlassen).
+router.post('/:shopId/stock/release', (req, res) => {
+  try {
+    const shopId = resolveShopId(req.params.shopId);
+    if (!shopId) return res.status(404).json({ success: false, error: 'Shop nicht gefunden.' });
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (token) releaseStockForToken(shopId, token);
+    res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -1070,8 +1118,15 @@ router.post('/:shopId/orders', async (req, res) => {
       pickupOptionId,
       voucherCode,
       agbAccepted,
-      categoryAccess
+      categoryAccess,
+      stockToken
     } = req.body;
+
+    // Checkout-Reservierung dieser Sitzung (falls vorhanden). Wird beim Bestellabschluss
+    // in die Bestellung überführt (Hold gelöscht), damit der eigene Hold nicht blockiert.
+    const reservationToken = (typeof stockToken === 'string' && stockToken.trim())
+        ? stockToken.trim()
+        : (typeof req.headers['x-stock-token'] === 'string' ? String(req.headers['x-stock-token']).trim() : '');
 
     console.log(`[Order] Data: Customer=${customerId}, Items=${items?.length}, Total=${totalAmount}`);
 
@@ -1161,6 +1216,11 @@ router.post('/:shopId/orders', async (req, res) => {
 
     // Start transaction
     const transaction = db.transaction(() => {
+      // Checkout-Reservierung dieser Sitzung aufheben – sie geht in die Bestellung über.
+      // Dadurch blockiert der eigene Hold die eigene Bestellung nicht, während Holds
+      // anderer Kunden weiterhin korrekt gegengerechnet werden (kein Überverkauf).
+      if (reservationToken) releaseStockForToken(shopId, reservationToken);
+
       if (shop.order_number_circle) {
           const year = new Date().getFullYear().toString();
           let usedNr: number | null = null;
@@ -1299,7 +1359,7 @@ router.post('/:shopId/orders', async (req, res) => {
                 // Zentrale, atomare Bestandsprüfung innerhalb der Transaktion: Bereits in
                 // dieser Bestellung erfasste Positionen sind hier schon verrechnet, sodass eine
                 // Mehrfachbestellung desselben Artikels korrekt begrenzt wird (kein Überverkauf).
-                const qtyCheck = checkAssignmentAvailability(shopId, assignmentRow.id, qty);
+                const qtyCheck = checkAssignmentAvailability(shopId, assignmentRow.id, qty, reservationToken || null);
                 if (!qtyCheck.ok) {
                     throw new Error(`OUT_OF_STOCK:${item.name || 'Artikel'}`);
                 }

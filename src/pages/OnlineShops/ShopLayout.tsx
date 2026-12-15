@@ -6,6 +6,7 @@ import { Shop, ShopCategory } from '../../store';
 import { useShopStore } from '../../shopStore';
 import { parseTemplate, ShopTemplate, buildBaseContext } from './template/templateEngine';
 import { categoryAccessHeaders } from './categoryAccess';
+import { stockHoldHeaders } from './stockHold';
 
 /** Formatiert einen Preis inkl. Währung (z. B. "1.234,56 €"). */
 const formatPriceEuro = (value: unknown): string =>
@@ -124,7 +125,7 @@ const ShopLayout: React.FC = () => {
                 // Use shop.id if available, otherwise identifier (might be slug/domain)
                 const targetId = shop?.id || identifier;
                 const res = await fetch(`/api/shops/${targetId}/search?q=${encodeURIComponent(searchQuery)}`, {
-                  headers: categoryAccessHeaders(shop?.id || targetId)
+                  headers: { ...categoryAccessHeaders(shop?.id || targetId), ...stockHoldHeaders(shop?.id || targetId) }
                 });
                 const data = await res.json();
                 if (data.success) {
@@ -153,7 +154,7 @@ const ShopLayout: React.FC = () => {
           
           // Fetch categories
           const catRes = await fetch(`/api/shops/${data.data.id}/categories`, {
-            headers: categoryAccessHeaders(data.data.id)
+            headers: { ...categoryAccessHeaders(data.data.id), ...stockHoldHeaders(data.data.id) }
           });
           const catData = await catRes.json();
           if (catData.success) {
@@ -208,7 +209,7 @@ const ShopLayout: React.FC = () => {
       try {
         const catRes = await fetch(`/api/shops/${shopIdForCategories}/categories`, {
           cache: 'no-store',
-          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shopIdForCategories) }
+          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shopIdForCategories), ...stockHoldHeaders(shopIdForCategories) }
         });
         const catData = await catRes.json();
         if (catData.success) {

@@ -6,6 +6,7 @@ import { Shop, ShopCategory } from '../../store';
 import { ProductTile } from './components/ProductTile';
 import { ShopTemplate } from './template/templateEngine';
 import { categoryAccessHeaders, saveCategoryAccess } from './categoryAccess';
+import { stockHoldHeaders } from './stockHold';
 
 interface ShopContext {
   shop: Shop;
@@ -79,7 +80,7 @@ const ShopCategoryPage: React.FC = () => {
       setAccessChecked(true);
       return () => { active = false; };
     }
-    fetch(`/api/shops/${shop.id}/categories`, { headers: categoryAccessHeaders(shop.id) })
+    fetch(`/api/shops/${shop.id}/categories`, { headers: { ...categoryAccessHeaders(shop.id), ...stockHoldHeaders(shop.id) } })
       .then(res => res.json())
       .then(data => {
         if (!active || !data.success || !Array.isArray(data.data)) return;
@@ -135,7 +136,7 @@ const ShopCategoryPage: React.FC = () => {
       try {
         const res = await fetch(`/api/shops/${shop.id}/products`, {
             cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id) }
+            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', ...categoryAccessHeaders(shop.id), ...stockHoldHeaders(shop.id) }
         });
         const data = await res.json();
         if (data.success) {

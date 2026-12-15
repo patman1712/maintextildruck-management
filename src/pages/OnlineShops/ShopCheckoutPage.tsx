@@ -1,12 +1,13 @@
 
 import React, { useState, useEffect } from 'react';
 import { useOutletContext, Link, useNavigate } from 'react-router-dom';
-import { CreditCard, Truck, MapPin, CheckCircle, ArrowLeft, ArrowRight, ShieldCheck, ShoppingBag, ShoppingCart, Ticket, X, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { CreditCard, Truck, MapPin, CheckCircle, ArrowLeft, ArrowRight, ShieldCheck, ShoppingBag, ShoppingCart, Ticket, X, Loader2, CheckCircle2, AlertCircle, Clock } from 'lucide-react';
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
 import { Shop } from '../../store';
 import { useShopStore } from '../../shopStore';
 import { ShopTemplate } from './template/templateEngine';
 import { getCategoryAccess } from './categoryAccess';
+import { reserveStock, releaseStock, getStockToken } from './stockHold';
 
 interface ShopContext {
   shop: Shop;
@@ -63,6 +64,78 @@ const ShopCheckoutPage: React.FC = () => {
     : [];
   const isPickupSelected = selectedShippingMethod !== 'dhl';
   const selectedPickupOption = isPickupSelected ? pickupOptions.find((o: any) => o.id === selectedShippingMethod) : undefined;
+
+  // 🧺 Checkout-Reservierung: hält knappen Bestand (z. B. letztes Trikot, Bestand 1)
+  // kurzzeitig für diese Sitzung, damit kein anderer Kunde dieselbe Ware gleichzeitig
+  // kaufen kann. Die Reservierung läuft automatisch ab (15 Min) und gibt den Bestand frei.
+  const [stockExpiresAt, setStockExpiresAt] = useState<string | null>(null);
+  const [stockRemainingMs, setStockRemainingMs] = useState<number | null>(null);
+  const [stockBlocked, setStockBlocked] = useState<string | null>(null);
+
+  // Warenkorb-Signatur: Reservierung nur bei echter Warenkorb-Änderung erneuern.
+  const cartSignature = cart.map((i) => `${i.id}:${i.quantity}`).join('|');
+
+  const applyReservation = (expiresAt: string | null, ok: boolean, error?: string, unavailable?: any[]) => {
+    setStockExpiresAt(expiresAt);
+    if (ok) {
+      setStockBlocked(null);
+      return;
+    }
+    const first = unavailable?.[0];
+    setStockBlocked(
+      first
+        ? `„${first.name || 'Artikel'}" ist leider nicht mehr ausreichend verfügbar (nur noch ${first.available ?? 0}×). Bitte Menge anpassen oder Artikel entfernen.`
+        : (error || 'Ein Artikel ist nicht mehr verfügbar.')
+    );
+  };
+
+  // Beim Betreten der Kasse und bei jeder Warenkorb-Änderung reservieren.
+  useEffect(() => {
+    if (!shop?.id || cart.length === 0) return;
+    let cancelled = false;
+    reserveStock(shop.id, cart).then((result) => {
+      if (cancelled) return;
+      applyReservation(result.expiresAt, result.ok, result.error, result.unavailable);
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shop?.id, cartSignature]);
+
+  // Countdown bis zum Ablauf der Reservierung.
+  useEffect(() => {
+    if (!stockExpiresAt) { setStockRemainingMs(null); return; }
+    const update = () => setStockRemainingMs(Math.max(0, new Date(stockExpiresAt).getTime() - Date.now()));
+    update();
+    const id = setInterval(update, 1000);
+    return () => clearInterval(id);
+  }, [stockExpiresAt]);
+
+  // Abgelaufene Reservierung automatisch erneuern – oder den Kunden informieren,
+  // wenn der Artikel zwischenzeitlich vergriffen ist.
+  useEffect(() => {
+    if (stockRemainingMs !== 0 || !shop?.id || cart.length === 0) return;
+    let cancelled = false;
+    reserveStock(shop.id, cart).then((result) => {
+      if (cancelled) return;
+      applyReservation(result.expiresAt, result.ok, result.error, result.unavailable);
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stockRemainingMs, shop?.id]);
+
+  // Beim Verlassen der Kasse die Reservierung freigeben (Bestand sofort verfügbar).
+  useEffect(() => {
+    const id = shop?.id;
+    return () => { if (id) releaseStock(id); };
+  }, [shop?.id]);
+
+  const stockRemainingLabel = (() => {
+    if (stockRemainingMs === null) return '';
+    const totalSeconds = Math.ceil(stockRemainingMs / 1000);
+    const m = Math.floor(totalSeconds / 60);
+    const s = totalSeconds % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  })();
 
   useEffect(() => {
     // Fetch PayPal Config (shop-eigener Account, sonst globaler Standard)
@@ -256,6 +329,12 @@ const ShopCheckoutPage: React.FC = () => {
       alert(msg);
       return false;
     }
+    // Ein zwischenzeitlich nicht mehr verfügbarer Artikel blockiert die Bestellung.
+    if (stockBlocked) {
+      setError(stockBlocked);
+      alert(stockBlocked);
+      return false;
+    }
     console.log('Place order clicked');
     setLoading(true);
     setError(null);
@@ -277,6 +356,9 @@ const ShopCheckoutPage: React.FC = () => {
           pickupOptionId: isPickupSelected ? (selectedPickupOption?.id || null) : null,
           voucherCode: voucher?.code || null,
           categoryAccess: getCategoryAccess(shop.id),
+          // Sitzungs-Token der eigenen Checkout-Reservierung: sie geht mit der
+          // Bestellung auf und blockiert den Kunden nicht selbst.
+          stockToken: getStockToken(shop.id),
           agbAccepted: true
         })
       });
@@ -373,6 +455,18 @@ const ShopCheckoutPage: React.FC = () => {
             </div>
         </div>
       </div>
+
+      {stockBlocked ? (
+        <div className="mb-8 bg-red-50 border border-red-200 text-red-700 rounded-2xl px-5 py-4 flex items-start gap-3 text-sm font-bold">
+          <AlertCircle size={18} className="mt-0.5 flex-shrink-0" />
+          <span>{stockBlocked}</span>
+        </div>
+      ) : (stockExpiresAt && stockRemainingMs !== null && stockRemainingMs > 0) ? (
+        <div className="mb-8 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl px-5 py-4 flex items-center gap-3 text-sm font-bold">
+          <Clock size={18} className="flex-shrink-0" />
+          <span>Deine Artikel sind für <strong>{stockRemainingLabel} Min.</strong> reserviert. Bitte schließe die Bestellung rechtzeitig ab, sonst werden sie wieder freigegeben.</span>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
         <div className="lg:col-span-2 space-y-8">
@@ -687,7 +781,7 @@ const ShopCheckoutPage: React.FC = () => {
                         }}>
                             <PayPalButtons 
                                 style={{ layout: "vertical", shape: "rect", label: "pay" }}
-                                disabled={(!guestCheckoutEnabled && !currentCustomer) || !agbAccepted}
+                                disabled={(!guestCheckoutEnabled && !currentCustomer) || !agbAccepted || !!stockBlocked}
                                 createOrder={async (data, actions) => {
                                     try {
                                         const res = await fetch('/api/paypal/create-order', {
@@ -750,7 +844,7 @@ const ShopCheckoutPage: React.FC = () => {
                 ) : (
                     <button 
                     onClick={() => handlePlaceOrder()}
-                    disabled={loading || (!guestCheckoutEnabled && !currentCustomer) || !agbAccepted}
+                    disabled={loading || (!guestCheckoutEnabled && !currentCustomer) || !agbAccepted || !!stockBlocked}
                     className="px-10 py-4 rounded-xl font-black uppercase tracking-widest text-sm text-white shadow-lg hover:scale-105 transition-all flex items-center group disabled:opacity-50 disabled:cursor-not-allowed"
                     style={{ backgroundColor: primaryColor }}
                     >
