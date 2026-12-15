@@ -231,8 +231,8 @@ const ShopCheckoutPage: React.FC = () => {
     phone: currentCustomer?.phone || ''
   });
   const [paymentMethod, setPaymentMethod] = useState('PayPal');
-  const isGuest = !currentCustomer;
-  const isEmailValid = !isGuest || /^\S+@\S+\.\S+$/.test(address.email);
+  // WICHTIG: E-Mail ist IMMER Pflichtfeld - auch bei Gastbestellungen (Kontakt für Bestellbestätigung/Statusinfos).
+  const isEmailValid = /^\S+@\S+\.\S+$/.test(address.email);
   // WICHTIG: Adress-Pflichtfelder IMMER - auch bei Pickup! Das sind die Rechnungsadressendaten!
   const canProceedFromAddress =
     !!address.firstName &&
@@ -240,7 +240,7 @@ const ShopCheckoutPage: React.FC = () => {
     !!address.street &&
     !!address.zip &&
     !!address.city &&
-    (!isGuest || isEmailValid);
+    isEmailValid;
 
   const handlePlaceOrder = async (transactionId?: string): Promise<boolean> => {
     if (!guestCheckoutEnabled && !currentCustomer) {
@@ -494,14 +494,14 @@ const ShopCheckoutPage: React.FC = () => {
                   </div>
                 )}
                 <div className="col-span-full space-y-2">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400">E-Mail{isGuest ? '*' : ''}</label>
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400">E-Mail*</label>
                   <input
                     type="email"
                     className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-slate-200 transition-all font-medium"
                     value={address.email}
                     onChange={e => setAddress({...address, email: e.target.value})}
                   />
-                  {isGuest && !isEmailValid && (
+                  {!isEmailValid && (
                     <div className="text-xs text-red-600 font-bold">Bitte eine gültige E-Mail-Adresse eingeben.</div>
                   )}
                 </div>

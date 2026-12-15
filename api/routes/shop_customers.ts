@@ -1100,11 +1100,11 @@ router.post('/:shopId/orders', async (req, res) => {
         return res.status(400).json({ success: false, error: 'Bitte füllen Sie alle Pflichtfelder der Adresse aus.' });
     }
 
-    if (!customerId) {
-        const email = String(address.email || '').trim();
-        if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
-            return res.status(400).json({ success: false, error: 'Bitte geben Sie eine gültige E-Mail-Adresse an.' });
-        }
+    // E-Mail ist IMMER Pflicht - auch bei Gastbestellungen. Sie ist der zentrale Kontakt
+    // für Bestellbestätigung und Statusinfos.
+    const contactEmail = String(address.email || '').trim();
+    if (!contactEmail || !/^\S+@\S+\.\S+$/.test(contactEmail)) {
+        return res.status(400).json({ success: false, error: 'Bitte geben Sie eine gültige E-Mail-Adresse an.' });
     }
 
     // ⚖️ AGB-/Datenschutz-Zustimmung serverseitig erzwingen (alle Bestell- und Zahlungswege).
@@ -1218,7 +1218,7 @@ router.post('/:shopId/orders', async (req, res) => {
         customerId || null,
         shop.customer_id,
         `${address.firstName} ${address.lastName}`,
-        address.email || '',
+        contactEmail,
         address.phone || '',
         // customer_address: IMMER echte Rechnungsadresse vom Kunden (auch bei Pickup!)
         `${address.street}, ${address.zip} ${address.city}`,
