@@ -129,6 +129,14 @@ const ShopCheckoutPage: React.FC = () => {
     return () => { if (id) releaseStock(id); };
   }, [shop?.id]);
 
+  // WICHTIG: Dieser Effekt liegt bewusst VOR allen vorzeitigen Returns, damit die
+  // Anzahl der Hooks über alle Renders hinweg konstant bleibt (sonst React Error #300).
+  useEffect(() => {
+    if (!guestCheckoutEnabled && !currentCustomer && step !== 1) {
+      setStep(1);
+    }
+  }, [guestCheckoutEnabled, currentCustomer, step]);
+
   const stockRemainingLabel = (() => {
     if (stockRemainingMs === null) return '';
     const totalSeconds = Math.ceil(stockRemainingMs / 1000);
@@ -400,12 +408,6 @@ const ShopCheckoutPage: React.FC = () => {
       </div>
     );
   }
-
-  useEffect(() => {
-    if (!guestCheckoutEnabled && !currentCustomer && step !== 1) {
-      setStep(1);
-    }
-  }, [guestCheckoutEnabled, currentCustomer, step]);
 
   if (orderComplete) {
     return (

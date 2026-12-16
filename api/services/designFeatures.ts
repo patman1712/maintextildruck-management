@@ -52,10 +52,28 @@ export interface BlockSoldOutProductDetailsConfig {
   enabled: boolean;
 }
 
+/**
+ * Optionale Funktion "enforce_stock_limit".
+ *
+ * Bei aktivierter Funktion begrenzt der Shop die Warenkorbmenge strikt auf den
+ * aktuell verfügbaren Lagerbestand: auf der Produktdetailseite, im Slide-in-
+ * Warenkorb und auf der Warenkorbseite ist die Menge nicht über den Bestand
+ * hinaus erhöhbar, bereits gespeicherte Warenkörbe mit ungültigen Mengen werden
+ * beim Laden korrigiert (inkl. Kundeninformation), und bei Bestand 0 werden
+ * sämtliche Kaufmöglichkeiten deaktiviert.
+ *
+ * Standardmäßig deaktiviert – Standard-Designs, Oldschool Hockey und andere
+ * Custom-Designs bleiben ohne explizite Aktivierung unverändert.
+ */
+export interface EnforceStockLimitConfig {
+  enabled: boolean;
+}
+
 export interface DesignFeatures {
   category_featured_products?: CategoryFeaturedProductsConfig;
   home_top_products?: HomeTopProductsConfig;
   block_sold_out_product_details?: BlockSoldOutProductDetailsConfig;
+  enforce_stock_limit?: EnforceStockLimitConfig;
 }
 
 export interface NormalizedDesignFeatures {
@@ -154,11 +172,21 @@ export function normalizeDesignFeatures(raw: unknown): NormalizedDesignFeatures 
     }
   }
 
+  const enforceStock = rawFeatures.enforce_stock_limit;
+  if (enforceStock !== undefined) {
+    if (!isPlainObject(enforceStock)) {
+      warnings.push('manifest.json: "features.enforce_stock_limit" muss ein Objekt sein – wird ignoriert.');
+    } else {
+      features.enforce_stock_limit = { enabled: enforceStock.enabled === true };
+    }
+  }
+
   for (const key of Object.keys(rawFeatures)) {
     if (
       key !== 'category_featured_products' &&
       key !== 'home_top_products' &&
-      key !== 'block_sold_out_product_details'
+      key !== 'block_sold_out_product_details' &&
+      key !== 'enforce_stock_limit'
     ) {
       warnings.push(`manifest.json: Unbekanntes Feature "${key}" wird ignoriert.`);
     }
@@ -237,6 +265,28 @@ export function readBlockSoldOutProductDetailsConfig(shopRow: unknown): BlockSol
 
   const cfg = (parsed as { features?: { block_sold_out_product_details?: unknown } } | null)
     ?.features?.block_sold_out_product_details;
+  if (!isPlainObject(cfg) || cfg.enabled !== true) return null;
+
+  return { enabled: true };
+}
+
+/**
+ * Liest die gespeicherte Feature-Konfiguration eines Shops und liefert die
+ * aktive `enforce_stock_limit`-Konfiguration – oder null, wenn das Feature
+ * fehlt/deaktiviert ist (Standardfall, z. B. Standard-Shopdesigns).
+ */
+export function readEnforceStockLimitConfig(shopRow: unknown): EnforceStockLimitConfig | null {
+  const raw = (shopRow as { custom_template_features?: string | null } | null | undefined)?.custom_template_features;
+  if (!raw) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  const cfg = (parsed as { features?: { enforce_stock_limit?: unknown } } | null)?.features?.enforce_stock_limit;
   if (!isPlainObject(cfg) || cfg.enabled !== true) return null;
 
   return { enabled: true };

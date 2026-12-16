@@ -59,6 +59,24 @@ const isBlockSoldOutProductDetailsEnabled = (shop: any): boolean => {
   }
 };
 
+/**
+ * Prüft, ob das Custom Design die optionale Funktion "enforce_stock_limit"
+ * ausdrücklich aktiviert hat. Voraussetzung: Das Custom Design ist aktiv UND die
+ * Feature-Konfiguration (manifest.json) ist aktiviert. Standard-Shopdesigns und
+ * Designs ohne das Feature bleiben unverändert.
+ */
+const isEnforceStockLimitEnabled = (shop: any): boolean => {
+  if (!shop) return false;
+  const templateActive = shop.custom_template_enabled === 1 || shop.custom_template_enabled === true;
+  if (!templateActive) return false;
+  try {
+    const parsed = JSON.parse(shop.custom_template_features || '{}');
+    return parsed?.features?.enforce_stock_limit?.enabled === true;
+  } catch {
+    return false;
+  }
+};
+
 const ShopLayout: React.FC = () => {
   const { shopId } = useParams<{ shopId: string }>();
   const location = useLocation();
@@ -96,6 +114,9 @@ const ShopLayout: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  // Hinweis an den Kunden, wenn der gespeicherte Warenkorb an den aktuellen
+  // Lagerbestand angepasst wurde (nur bei aktivierter Bestandsgrenze).
+  const [cartNotice, setCartNotice] = useState<string | null>(null);
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartTotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
@@ -290,6 +311,29 @@ const ShopLayout: React.FC = () => {
   // Produktdetailseite erreichbar (siehe ShopProductPage / ProductTile).
   const blockSoldOutProductDetails = useMemo(() => isBlockSoldOutProductDetailsEnabled(shop), [shop]);
 
+  // Optionales Custom-Design-Feature: Warenkorbmenge strikt auf den verfügbaren
+  // Lagerbestand begrenzen (siehe ShopProductPage, Slide-in-Warenkorb, Warenkorbseite).
+  const enforceStockLimit = useMemo(() => isEnforceStockLimitEnabled(shop), [shop]);
+
+  // Bei aktivierter Bestandsgrenze den gespeicherten Warenkorb gegen den aktuellen
+  // Server-Bestand prüfen und ungültige Mengen korrigieren (Kunde wird informiert).
+  useEffect(() => {
+    if (!enforceStockLimit || !shop?.id) return;
+    let cancelled = false;
+    useShopStore.getState().reconcileCartStock(shop.id)
+      .then((corrections) => {
+        if (cancelled || corrections.length === 0) return;
+        const parts = corrections.map((c) =>
+          c.removed
+            ? `„${c.name}" wurde entfernt (nicht mehr verfügbar)`
+            : `„${c.name}": Menge von ${c.previousQuantity} auf ${c.quantity} angepasst`
+        );
+        setCartNotice(`Dein Warenkorb wurde an den aktuellen Lagerbestand angepasst. ${parts.join('; ')}.`);
+      })
+      .catch(() => { /* Netzwerkfehler ignorieren – der Server prüft beim Bestellen erneut */ });
+    return () => { cancelled = true; };
+  }, [enforceStockLimit, shop?.id]);
+
   const navCategories = useMemo(
     () => categories
       // Aus der Navigation ausgeblendete Kategorien erscheinen nicht im Menü
@@ -319,13 +363,14 @@ const ShopLayout: React.FC = () => {
     template: parsedTemplate,
     customTemplateActive: !!(shop as any)?.custom_template_enabled,
     blockSoldOutProductDetails,
+    enforceStockLimit,
     templateContext: {
       ...buildBaseContext(shop, shopBaseUrl),
       categories: navCategories,
       cart_count: cartCount,
       is_logged_in: !!currentCustomer,
     },
-  }), [shop, categories, shopBaseUrl, parsedTemplate, navCategories, cartCount, shippingConfig, shippingCost, currentCustomer, blockSoldOutProductDetails]);
+  }), [shop, categories, shopBaseUrl, parsedTemplate, navCategories, cartCount, shippingConfig, shippingCost, currentCustomer, blockSoldOutProductDetails, enforceStockLimit]);
 
   // Aktionen aus dem Custom-Template (Buttons/Links mit data-shop-action)
   useEffect(() => {
@@ -362,6 +407,21 @@ const ShopLayout: React.FC = () => {
         .shop-hover-bg:hover { background-color: ${primaryColor}10 !important; }
         .group:hover .group-hover-shop-text { color: ${primaryColor} !important; }
       `}</style>
+      {cartNotice && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-800">
+          <div className="container mx-auto px-4 py-3 flex items-start gap-3 text-sm font-bold">
+            <span className="flex-1">{cartNotice}</span>
+            <button
+              type="button"
+              onClick={() => setCartNotice(null)}
+              className="flex-shrink-0 text-amber-700 hover:text-amber-900 transition-colors"
+              aria-label="Hinweis schließen"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+      )}
       {!customLayoutActive && (
       <>
       {/* Announcement Bar */}
@@ -659,7 +719,9 @@ const ShopLayout: React.FC = () => {
                     </button>
                   </div>
                 ) : (
-                  cart.map((item) => (
+                  cart.map((item) => {
+                    const atMax = typeof item.maxQuantity === 'number' && item.quantity >= item.maxQuantity;
+                    return (
                     <div key={item.id} className="flex space-x-4 group">
                       <div className="h-20 w-20 flex-shrink-0 overflow-hidden rounded-lg border border-slate-100 bg-slate-50">
                         {item.image ? (
@@ -694,7 +756,9 @@ const ShopLayout: React.FC = () => {
                             </span>
                             <button 
                               onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                              className="px-2 py-0.5 hover:bg-slate-50 text-slate-500"
+                              disabled={atMax}
+                              title={atMax ? 'Maximaler Lagerbestand erreicht' : undefined}
+                              className="px-2 py-0.5 hover:bg-slate-50 text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                             >+</button>
                           </div>
                           <button 
@@ -704,9 +768,13 @@ const ShopLayout: React.FC = () => {
                             <Trash2 size={16} />
                           </button>
                         </div>
+                        {atMax && (
+                          <p className="text-[10px] text-amber-600 font-bold mt-1">Maximaler Lagerbestand erreicht</p>
+                        )}
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
 

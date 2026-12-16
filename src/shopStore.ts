@@ -30,6 +30,12 @@ export interface CartItem {
   personalization?: string;
   weight?: number;
   supplierId?: string;
+  /**
+   * Maximal erlaubte Menge in diesem Warenkorb (= verfügbarer Lagerbestand zum
+   * Zeitpunkt des Hinzufügens). Wird NUR bei aktivierter Bestandsverwaltung
+   * gesetzt; fehlt der Wert, greift keine Obergrenze (unverändertes Verhalten).
+   */
+  maxQuantity?: number;
 }
 
 export interface AppliedVoucher {
@@ -53,7 +59,26 @@ interface ShopState {
   clearCart: () => void;
   setVoucher: (voucher: AppliedVoucher | null) => void;
   setCartOpen: (open: boolean) => void;
+  /**
+   * Korrigiert den Warenkorb anhand serverseitiger Bestandsdaten: Mengen über
+   * dem verfügbaren Bestand werden reduziert, ausverkaufte Positionen entfernt.
+   * Liefert die vorgenommenen Korrekturen (für eine Kundenmitteilung).
+   */
+  reconcileStock: (entries: CartValidationEntry[]) => CartStockCorrection[];
+  /** Serverseitige Prüfung + Korrektur des gespeicherten Warenkorbs in einem Schritt. */
+  reconcileCartStock: (shopId: string) => Promise<CartStockCorrection[]>;
 }
+
+/**
+ * Ermittelt die Obergrenze für eine Warenkorbposition. Wird nur dann gesetzt,
+ * wenn mindestens ein gültiger (endlicher) Bestandswert vorliegt – andernfalls
+ * bleibt die Menge unbegrenzt (unverändertes Standardverhalten).
+ */
+const resolveItemLimit = (values: Array<number | undefined>): number | undefined => {
+  const finite = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (!finite.length) return undefined;
+  return Math.max(0, Math.floor(Math.min(...finite)));
+};
 
 const safeJsonParse = <T,>(value: string | null, fallback: T): T => {
   if (!value) return fallback;
@@ -66,8 +91,10 @@ const safeJsonParse = <T,>(value: string | null, fallback: T): T => {
 
 export interface CartValidationEntry {
   assignmentId?: string;
+  productId?: string | null;
   name?: string;
   requested?: number;
+  stock_enabled?: boolean;
   stock_total?: number;
   stock_sold?: number;
   stock_reserved?: number;
@@ -75,6 +102,16 @@ export interface CartValidationEntry {
   available?: boolean;
   sold_out?: boolean;
   ok?: boolean;
+}
+
+/** Ergebnis der Warenkorb-Korrektur gegen den aktuellen Lagerbestand. */
+export interface CartStockCorrection {
+  id: string;
+  name: string;
+  previousQuantity: number;
+  quantity: number;
+  available: number;
+  removed: boolean;
 }
 
 /**
@@ -87,7 +124,7 @@ export interface CartValidationEntry {
 export async function validateCartWithServer(
   shopId: string,
   items: Array<Pick<CartItem, 'assignmentId' | 'productId' | 'quantity' | 'name'>>
-): Promise<{ ok: boolean; blocked: CartValidationEntry[] }> {
+): Promise<{ ok: boolean; blocked: CartValidationEntry[]; entries: CartValidationEntry[] }> {
   try {
     const res = await fetch(`/api/shop-customers/${shopId}/cart/validate`, {
       method: 'POST',
@@ -107,10 +144,10 @@ export async function validateCartWithServer(
     const data = await res.json().catch(() => null);
     const results: CartValidationEntry[] = Array.isArray(data?.data) ? data.data : [];
     // Bei Serverfehlern nicht blockieren – die verbindliche Prüfung beim Bestellabschluss greift.
-    if (!data || data.success === false) return { ok: true, blocked: [] };
-    return { ok: data.ok !== false, blocked: results.filter((r) => r.ok === false) };
+    if (!data || data.success === false) return { ok: true, blocked: [], entries: [] };
+    return { ok: data.ok !== false, blocked: results.filter((r) => r.ok === false), entries: results };
   } catch {
-    return { ok: true, blocked: [] };
+    return { ok: true, blocked: [], entries: [] };
   }
 }
 
@@ -118,7 +155,7 @@ const cartKeyForShop = (shopId: string | null) => (shopId ? `shopCart:${shopId}`
 const customerKeyForShop = (shopId: string | null) => (shopId ? `shopCustomer:${shopId}` : 'shopCustomer');
 const voucherKeyForShop = (shopId: string | null) => (shopId ? `shopVoucher:${shopId}` : 'shopVoucher');
 
-export const useShopStore = create<ShopState>((set) => ({
+export const useShopStore = create<ShopState>((set, get) => ({
   activeShopId: null,
   currentCustomer: safeJsonParse(localStorage.getItem('shopCustomer'), null),
   cart: safeJsonParse(localStorage.getItem('shopCart'), []),
@@ -169,17 +206,41 @@ export const useShopStore = create<ShopState>((set) => ({
 
   addToCart: (newItem) => {
     set((state) => {
-      // Check if item with same ID already exists (ID should be unique for product+options combo)
       const existingItemIndex = state.cart.findIndex(item => item.id === newItem.id);
-      
-      let updatedCart;
-      if (existingItemIndex > -1) {
-        updatedCart = [...state.cart];
-        updatedCart[existingItemIndex].quantity += newItem.quantity;
-      } else {
-        updatedCart = [...state.cart, newItem];
+      const updatedCart = [...state.cart];
+
+      // Artikel ohne verfügbaren Bestand werden gar nicht erst hinzugefügt
+      // (greift nur bei aktivierter Bestandsgrenze, d. h. gesetztem maxQuantity).
+      const incomingLimit = resolveItemLimit([newItem.maxQuantity]);
+      if (incomingLimit === 0) {
+        return { cart: state.cart };
       }
-      
+
+      if (existingItemIndex > -1) {
+        const existing = updatedCart[existingItemIndex];
+        const limit = resolveItemLimit([existing.maxQuantity, newItem.maxQuantity]);
+        if (limit === 0) {
+          // Zwischenzeitlich ausverkauft -> Position entfernen.
+          updatedCart.splice(existingItemIndex, 1);
+        } else {
+          const combined = existing.quantity + newItem.quantity;
+          updatedCart[existingItemIndex] = {
+            ...existing,
+            maxQuantity: limit !== undefined ? limit : existing.maxQuantity,
+            quantity: limit !== undefined ? Math.min(combined, limit) : combined,
+          };
+        }
+      } else {
+        // Bei identischer Position die strengere Grenze des bereits vorhandenen
+        // Eintrags übernehmen.
+        const limit = resolveItemLimit([newItem.maxQuantity]);
+        updatedCart.push({
+          ...newItem,
+          maxQuantity: limit,
+          quantity: limit !== undefined ? Math.min(newItem.quantity, limit) : newItem.quantity,
+        });
+      }
+
       localStorage.setItem(cartKeyForShop(state.activeShopId), JSON.stringify(updatedCart));
       return { cart: updatedCart, isCartOpen: true }; // Automatically open cart when adding
     });
@@ -195,9 +256,16 @@ export const useShopStore = create<ShopState>((set) => ({
 
   updateQuantity: (id, quantity) => {
     set((state) => {
-      const updatedCart = state.cart.map(item => 
-        item.id === id ? { ...item, quantity: Math.max(1, quantity) } : item
-      );
+      const updatedCart = state.cart.map(item => {
+        if (item.id !== id) return item;
+        const limit = resolveItemLimit([item.maxQuantity]);
+        let next = Math.floor(Number(quantity));
+        if (!Number.isFinite(next)) next = 1;
+        next = Math.max(1, next);
+        // Obergrenze nur bei gesetztem maxQuantity (Bestandsverwaltung aktiv).
+        if (limit !== undefined) next = Math.min(next, Math.max(1, limit));
+        return { ...item, quantity: next };
+      });
       localStorage.setItem(cartKeyForShop(state.activeShopId), JSON.stringify(updatedCart));
       return { cart: updatedCart };
     });
@@ -222,5 +290,85 @@ export const useShopStore = create<ShopState>((set) => ({
       }
       return { voucher };
     });
+  },
+
+  reconcileStock: (entries) => {
+    const corrections: CartStockCorrection[] = [];
+    const state = get();
+    if (!state.cart.length || !Array.isArray(entries) || entries.length === 0) return corrections;
+
+    // Nur Positionen mit aktiver Bestandsverwaltung werden begrenzt. Produkte
+    // ohne Bestandsverwaltung bleiben unverändert (kein maxQuantity -> keine Grenze).
+    const availableByAssignment = new Map<string, { available: number; name: string }>();
+    for (const entry of entries) {
+      if (entry?.assignmentId && entry.stock_enabled === true && typeof entry.stock_available === 'number') {
+        availableByAssignment.set(entry.assignmentId, {
+          available: Math.max(0, entry.stock_available),
+          name: entry.name || '',
+        });
+      }
+    }
+    if (availableByAssignment.size === 0) return corrections;
+
+    // Verfügbaren Bestand über mehrere Warenkorbzeilen desselben Assignments verteilen.
+    const remaining = new Map<string, number>();
+    for (const [assignmentId, info] of availableByAssignment) {
+      remaining.set(assignmentId, info.available);
+    }
+
+    let changed = false;
+    const nextCart: CartItem[] = [];
+    for (const item of state.cart) {
+      const info = item.assignmentId ? availableByAssignment.get(item.assignmentId) : undefined;
+      if (!info) {
+        nextCart.push(item);
+        continue;
+      }
+      const left = remaining.get(item.assignmentId as string) ?? 0;
+      if (left <= 0) {
+        // Ausverkauft -> Position entfernen.
+        corrections.push({
+          id: item.id,
+          name: item.name,
+          previousQuantity: item.quantity,
+          quantity: 0,
+          available: 0,
+          removed: true,
+        });
+        changed = true;
+        continue;
+      }
+      const newQty = Math.min(item.quantity, left);
+      remaining.set(item.assignmentId as string, left - newQty);
+      const quantityChanged = newQty !== item.quantity;
+      const limitChanged = item.maxQuantity !== info.available;
+      if (quantityChanged) {
+        corrections.push({
+          id: item.id,
+          name: item.name,
+          previousQuantity: item.quantity,
+          quantity: newQty,
+          available: info.available,
+          removed: false,
+        });
+      }
+      // Grenze immer auffrischen, damit auch der Plus-Button korrekt begrenzt.
+      nextCart.push({ ...item, quantity: newQty, maxQuantity: info.available });
+      if (quantityChanged || limitChanged) changed = true;
+    }
+
+    if (changed) {
+      set({ cart: nextCart });
+      localStorage.setItem(cartKeyForShop(state.activeShopId), JSON.stringify(nextCart));
+    }
+    return corrections;
+  },
+
+  reconcileCartStock: async (shopId) => {
+    if (!shopId) return [];
+    const state = get();
+    if (!state.cart.length) return [];
+    const result = await validateCartWithServer(shopId, state.cart);
+    return get().reconcileStock(result.entries);
   },
 }));

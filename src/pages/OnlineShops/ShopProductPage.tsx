@@ -19,12 +19,13 @@ interface ShopContext {
   template?: any;
   customTemplateActive?: boolean;
   blockSoldOutProductDetails?: boolean;
+  enforceStockLimit?: boolean;
   templateContext?: Record<string, any>;
 }
 
 const ShopProductPage: React.FC = () => {
   const { productId } = useParams<{ shopId: string; productId: string }>();
-  const { shop, primaryColor, shopBaseUrl, template, customTemplateActive, blockSoldOutProductDetails, templateContext } = useOutletContext<ShopContext>();
+  const { shop, primaryColor, shopBaseUrl, template, customTemplateActive, blockSoldOutProductDetails, enforceStockLimit, templateContext } = useOutletContext<ShopContext>();
   const [product, setProduct] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeImage, setActiveImage] = useState<string | null>(null);
@@ -670,6 +671,10 @@ const ShopProductPage: React.FC = () => {
       personalization: personalizationString || undefined,
       weight: product.weight || 0,
       supplierId: product.supplier_id || undefined,
+      // Bei aktivierter Bestandsgrenze (Custom-Design-Feature) den verfügbaren
+      // Lagerbestand mitgeben: +/Mengenänderungen im Warenkorb werden dadurch
+      // auf diesen Wert begrenzt. Ohne Feature bleibt der Wert leer (unverändert).
+      maxQuantity: enforceStockLimit && stockManaged && stockAvailable > 0 ? stockAvailable : undefined,
       // Pass back print as personalization option or separate field?
       // Since we don't have a "back_print" field in CartItem, we append it to personalization or handle it specially.
       // But personalization is a string.

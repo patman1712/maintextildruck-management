@@ -177,7 +177,9 @@ const ShopCartPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {cart.map((item) => (
+                {cart.map((item) => {
+                  const atMax = typeof item.maxQuantity === 'number' && item.quantity >= item.maxQuantity;
+                  return (
                   <tr key={item.id} className="group hover:bg-slate-50/50 transition-colors">
                     <td className="px-6 py-6">
                       <div className="flex items-center space-x-4">
@@ -190,6 +192,7 @@ const ShopCartPage: React.FC = () => {
                             {item.size && <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">Größe: {item.size}</span>}
                             {item.color && <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">Farbe: {item.color}</span>}
                           </div>
+                          {atMax && <p className="mt-1 text-[10px] text-amber-600 font-bold">Maximaler Lagerbestand erreicht</p>}
                         </div>
                       </div>
                     </td>
@@ -205,7 +208,9 @@ const ShopCartPage: React.FC = () => {
                           </span>
                           <button 
                             onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                            className="p-2 hover:bg-slate-50 text-slate-500 transition-colors"
+                            disabled={atMax}
+                            title={atMax ? 'Maximaler Lagerbestand erreicht' : undefined}
+                            className="p-2 hover:bg-slate-50 text-slate-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                           ><Plus size={14} /></button>
                         </div>
                       </div>
@@ -225,13 +230,16 @@ const ShopCartPage: React.FC = () => {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
 
             {/* Mobile Cart List */}
             <div className="md:hidden divide-y divide-slate-100">
-              {cart.map((item) => (
+              {cart.map((item) => {
+                const atMax = typeof item.maxQuantity === 'number' && item.quantity >= item.maxQuantity;
+                return (
                 <div key={item.id} className="p-4 space-y-4">
                   <div className="flex space-x-4">
                     <div className="h-20 w-20 flex-shrink-0 bg-slate-50 rounded-lg border border-slate-100 overflow-hidden">
@@ -249,14 +257,16 @@ const ShopCartPage: React.FC = () => {
                     <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-white">
                       <button onClick={() => updateQuantity(item.id, item.quantity - 1)} className="p-2 text-slate-500"><Minus size={14} /></button>
                       <span className="px-4 text-sm font-black">{item.quantity}</span>
-                      <button onClick={() => updateQuantity(item.id, item.quantity + 1)} className="p-2 text-slate-500"><Plus size={14} /></button>
+                      <button onClick={() => updateQuantity(item.id, item.quantity + 1)} disabled={atMax} className="p-2 text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed"><Plus size={14} /></button>
                     </div>
                     <button onClick={() => removeFromCart(item.id)} className="text-red-500 font-bold text-xs uppercase tracking-widest flex items-center">
                       <Trash2 size={14} className="mr-1" /> Entfernen
                     </button>
                   </div>
+                  {atMax && <p className="text-[10px] text-amber-600 font-bold">Maximaler Lagerbestand erreicht</p>}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
