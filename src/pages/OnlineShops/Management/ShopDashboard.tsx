@@ -2734,6 +2734,7 @@ const ShopDashboard: React.FC = () => {
                                         <p className="font-mono">font_file · font_file_bold (eigene .ttf aus dem ZIP, z.B. assets/fonts/Inter-Regular.ttf)</p>
                                         <p className="font-mono">title_font_file · title_font_family (Display-Schrift nur für den Rechnungstitel, z.B. assets/fonts/Anton-Regular.ttf; .ttf erforderlich)</p>
                                         <p className="font-mono">header_company_name · intro_text · payment_note · footer_note · footer_website</p>
+                                        <p className="font-mono">bank_account_holder (Kontoinhaber, erscheint über der IBAN)</p>
                                         <p className="mt-1 text-slate-500">„Test-Rechnung (PDF)" zeigt sofort das aktuelle Design.</p>
                                     </div>
                                     <div>

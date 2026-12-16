@@ -143,6 +143,32 @@ const main = async () => {
         console.log(`- ${t.key.padEnd(28)} | ${String(pdf.getPageCount()).padStart(2)} Seite(n) | ${t.note} -> ${path.join(outDir, fileName)}`);
     }
 
+    // Kontoinhaber (bank_account_holder) – muss oberhalb der IBAN erscheinen
+    console.log('\n=== Kontoinhaber (bank_account_holder) ===');
+    {
+        const design = {
+            primary_color: '#c00000',
+            font_size_footer: 6,
+            bank_account_holder: 'Hübner & Scheiber GbR',
+        };
+        db.prepare('UPDATE shops SET logo_url = ?, custom_invoice_design = ? WHERE id = ?')
+            .run('/uploads/logo-wide.png', JSON.stringify(design), shopId);
+        const fileName = 'invoice_bank_account_holder.pdf';
+        const filePath = await generateInvoice(previewOrder.id, {
+            previewData: { order: previewOrder, items: previewItems },
+            doNotSaveToOrder: true,
+            customFileName: fileName,
+        });
+        if (!filePath || !fs.existsSync(filePath)) {
+            console.log('- bank_account_holder: FEHLER (kein PDF erzeugt)');
+        } else {
+            const pdf = await PDFDocument.load(fs.readFileSync(filePath));
+            const dest = path.join(outDir, fileName);
+            fs.copySync(filePath, dest);
+            console.log(`- bank_account_holder | ${String(pdf.getPageCount()).padStart(2)} Seite(n) | Kontoinhaber über IBAN -> ${dest}`);
+        }
+    }
+
     // Kurze Rechnung (1 Position) -> muss auf EINE Seite passen
     console.log('\n=== Kurze Rechnung (1 Position) ===');
     db.prepare('UPDATE shops SET logo_url = ?, custom_invoice_design = ? WHERE id = ?')

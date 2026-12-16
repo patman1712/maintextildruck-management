@@ -710,6 +710,8 @@ export const STANDARD_EMAIL_TEXTS = `{
 //   payment_note        -> Hinweiszeile über dem Verwendungszweck
 //   footer_note         -> Hinweis unter dem Gesamtbetrag
 //   footer_website      -> Webseite in der Fußzeile
+//   bank_account_holder -> Kontoinhaber im Bankverbindungs-Block der Fußzeile
+//                          (erscheint nur, wenn befüllt, unmittelbar über der IBAN)
 export const STANDARD_INVOICE_DESIGN = `{
   "logo_url": "",
   "logo_width_mm": 90,
@@ -732,7 +734,8 @@ export const STANDARD_INVOICE_DESIGN = `{
   "intro_text": "Wir erlauben uns, Ihnen folgende Leistungen in Rechnung zu stellen:",
   "payment_note": "Bitte bei Zahlung angeben!",
   "footer_note": "Die Ware bleibt bis zur vollständigen Bezahlung unser Eigentum.",
-  "footer_website": "www.maintextildruck.com"
+  "footer_website": "www.maintextildruck.com",
+  "bank_account_holder": ""
 }
 `;
 
@@ -971,6 +974,9 @@ Rechnung (invoice.json):
     payment_note        Hinweiszeile über dem Verwendungszweck
     footer_note         Hinweis unter dem Gesamtbetrag
     footer_website      Webseite in der Fußzeile
+    bank_account_holder Kontoinhaber im Bankverbindungs-Block (nur wenn befüllt)
+                        erscheint unmittelbar oberhalb der IBAN, gleiche Schrift
+                        wie IBAN/BIC. Beispiel: "Hübner & Scheiber GbR"
 
 Bestellabschlussseite (order_success) – OPTIONAL:
   Nach einer erfolgreichen Bestellung wird der Kunde automatisch auf die

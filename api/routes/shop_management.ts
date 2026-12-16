@@ -393,6 +393,11 @@ router.post('/:shopId/template/zip', (req, res, next) => {
             warnings.push('invoice.json: "logo_position" muss "left", "center" oder "right" sein.');
           }
         }
+        // Optionaler Kontoinhaber für den Bankverbindungs-Block der Rechnung:
+        // muss eine Zeichenkette sein (leere/fehlende Werte bedeuten "nicht anzeigen").
+        if (design?.bank_account_holder !== undefined && typeof design.bank_account_holder !== 'string') {
+          warnings.push('invoice.json: "bank_account_holder" muss eine Zeichenkette sein und wird ignoriert.');
+        }
       } catch { /* JSON wurde oben bereits geprüft */ }
     }
 

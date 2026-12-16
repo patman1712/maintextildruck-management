@@ -282,6 +282,10 @@ export const generateInvoice = async (
             payment_note?: string;
             footer_note?: string;
             footer_website?: string;
+            // Optionaler Kontoinhaber im Fußzeilen-Block "Bankverbindung".
+            // Erscheint – sofern befüllt – unmittelbar oberhalb der IBAN, in
+            // gleicher Schriftgröße/-farbe. Fehlt der Wert, bleibt alles unverändert.
+            bank_account_holder?: string;
         };
         let invoiceDesign: InvoiceDesign = {};
         if (shop?.custom_invoice_design) {
@@ -875,6 +879,10 @@ export const generateInvoice = async (
             ]),
             buildFooterColumn(footerCols[2], 'Bankverbindung', [
                 company.bank_name,
+                // Optionaler Kontoinhaber (invoice.json) – unmittelbar über der IBAN.
+                String(invoiceDesign.bank_account_holder || '').trim()
+                    ? `Kontoinhaber: ${String(invoiceDesign.bank_account_holder).trim()}`
+                    : '',
                 company.bank_iban ? `IBAN: ${formatIban(company.bank_iban)}` : '',
                 company.bank_bic ? `BIC: ${company.bank_bic}` : ''
             ]),
