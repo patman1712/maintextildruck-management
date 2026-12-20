@@ -25,15 +25,14 @@ db.pragma('temp_store = MEMORY');
 db.pragma('foreign_keys = ON'); // Enable foreign key constraints
 
 // --- Performance / Stabilität ---
-// Auf Railway liegt die SQLite-Datei auf einem Netzwerk-Volume. Mit den SQLite-Defaults
-// (kleiner Page-Cache, journal_mode=delete, synchronous=FULL) verursacht jeder
-// Full-Table-Scan synchrone Volume-Reads und jeder Schreibvorgang mehrere fsyncs.
-// better-sqlite3 ist synchron -> das blockiert den Node-Event-Loop und legt Manager
-// UND alle Shops gleichzeitig lahm. Großer Cache + mmap halten die DB im RAM,
-// WAL + synchronous=NORMAL machen Writes deutlich günstiger.
+// Auf Railway liegt die SQLite-Datei auf einem Netzwerk-Volume. Volltabellen-Scans
+// blockieren den Node-Event-Loop (better-sqlite3 ist synchron) und legen Manager UND
+// alle Shops gleichzeitig lahm. Ein großer Page-Cache hält die DB im RAM (kein
+// Volume-Read pro Request); WAL + synchronous=NORMAL machen Writes günstiger.
+// Bewusst KEIN mmap: mmap nutzt den verdrängbaren OS-Page-Cache und wird unter
+// Memory-Druck auf dem Railway-Volume wieder langsam (jeder Request = Volume-Read).
 db.pragma('synchronous = NORMAL');
 db.pragma('cache_size = -65536');   // 64 MiB Page-Cache (negative Zahl = KiB)
-db.pragma('mmap_size = 134217728'); // 128 MiB memory-mapped I/O
 db.pragma('busy_timeout = 5000');
 try {
   const mode = String(db.pragma('journal_mode = WAL', { simple: true }) || '').toLowerCase();
