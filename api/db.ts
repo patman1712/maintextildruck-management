@@ -24,6 +24,26 @@ const db = new Database(dbPath);
 db.pragma('temp_store = MEMORY');
 db.pragma('foreign_keys = ON'); // Enable foreign key constraints
 
+// --- Performance / Stabilität ---
+// Auf Railway liegt die SQLite-Datei auf einem Netzwerk-Volume. Mit den SQLite-Defaults
+// (kleiner Page-Cache, journal_mode=delete, synchronous=FULL) verursacht jeder
+// Full-Table-Scan synchrone Volume-Reads und jeder Schreibvorgang mehrere fsyncs.
+// better-sqlite3 ist synchron -> das blockiert den Node-Event-Loop und legt Manager
+// UND alle Shops gleichzeitig lahm. Großer Cache + mmap halten die DB im RAM,
+// WAL + synchronous=NORMAL machen Writes deutlich günstiger.
+db.pragma('synchronous = NORMAL');
+db.pragma('cache_size = -65536');   // 64 MiB Page-Cache (negative Zahl = KiB)
+db.pragma('mmap_size = 134217728'); // 128 MiB memory-mapped I/O
+db.pragma('busy_timeout = 5000');
+try {
+  const mode = String(db.pragma('journal_mode = WAL', { simple: true }) || '').toLowerCase();
+  if (mode !== 'wal') {
+    console.warn(`SQLite WAL nicht verfügbar (journal_mode=${mode || 'unbekannt'}) – nutze Standard-Journal.`);
+  }
+} catch (e: any) {
+  console.warn('SQLite WAL-Aktivierung fehlgeschlagen – nutze Standard-Journal:', e?.message);
+}
+
 // Initialize tables
 db.exec(`
   CREATE TABLE IF NOT EXISTS customers (
