@@ -224,7 +224,10 @@ export default function InternalOrderView() {
             </div>
             <div className="p-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               {displayFiles.map((file: any, idx: number) => {
-                const previewUrl = file.thumbnail || file.url;
+                // PDFs können nicht direkt in <img> gerendert werden → On-Demand-Thumbnail als Fallback.
+                const isPdf = /\.pdf$/i.test(file.name || '') || /\.pdf$/i.test(file.url || '');
+                const onDemandSrc = file.url ? `/api/upload/thumb?url=${encodeURIComponent(file.url)}` : null;
+                const previewUrl = file.thumbnail || (isPdf ? onDemandSrc : file.url);
                 return (
                   <div 
                     key={idx} 
@@ -316,7 +319,9 @@ export default function InternalOrderView() {
                             items.map((item) => {
                                 const { file: notesFile, remainingText } = extractFileFromNotes(item.notes);
                                 const printFile = notesFile;
-                                const previewUrl = printFile?.thumbnail || printFile?.url;
+                                const isPdf = /\.pdf$/i.test(printFile?.name || '') || /\.pdf$/i.test(printFile?.url || '');
+                                const onDemandSrc = printFile?.url ? `/api/upload/thumb?url=${encodeURIComponent(printFile.url)}` : null;
+                                const previewUrl = printFile?.thumbnail || (isPdf ? onDemandSrc : printFile?.url);
                                 return (
                                 <tr key={item.id} className="hover:bg-blue-50/50 transition-colors group">
                                     <td className="px-4 py-4 font-bold text-xl text-gray-900 w-16 text-center">

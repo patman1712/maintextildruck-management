@@ -2174,5 +2174,19 @@ export function migrateStockQuantityToTotals(): { migrated: number; details: Arr
   return { migrated: details.length, details };
 }
 
+// --- Performance: Indizes für häufige Sortier-/Filter-Abfragen ---
+// Erst NACH allen Migrationen, damit alle Spalten garantiert existieren. Idempotent.
+try {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_files_order_id ON files(order_id);
+    CREATE INDEX IF NOT EXISTS idx_files_customer_id ON files(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_files_print_status ON files(print_status);
+    CREATE INDEX IF NOT EXISTS idx_customers_created_at ON customers(created_at DESC);
+  `);
+} catch (e: any) {
+  console.warn('Index-Erstellung teilweise fehlgeschlagen:', e?.message);
+}
+
 export default db;
 export { DATA_DIR };

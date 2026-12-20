@@ -131,12 +131,34 @@ export default function OrderDetails() {
         </div>
     );
     
-    // Check if thumbnail exists
-    if (file.thumbnail) {
+    // On-Demand-Thumbnail als Fallback: fehlende Vorschaubilder werden serverseitig
+    // selbstheilend erzeugt und dort auf Platte gecacht.
+    const onDemandSrc = `/api/upload/thumb?url=${encodeURIComponent(file.url)}`;
+    const isPdf = /\.pdf$/i.test(file.name) || /\.pdf$/i.test(file.url);
+    // PDFs können nicht direkt in <img> gerendert werden → immer On-Demand-Thumbnail verwenden.
+    const previewSrc = file.thumbnail || (isPdf ? onDemandSrc : file.url);
+
+    if (previewSrc) {
         return (
           <div className="flex items-center space-x-3">
             <div className="h-10 w-10 bg-gray-100 rounded overflow-hidden flex-shrink-0 border border-gray-200">
-              <img src={file.thumbnail} alt={file.name} className="h-full w-full object-cover" loading="lazy" decoding="async" />
+              <img
+                src={previewSrc}
+                alt={file.name}
+                className="h-full w-full object-cover"
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  // Erster Fehler: fehlendes Thumbnail on-demand nachgenerieren.
+                  if (img.dataset.retried !== 'true' && img.src !== onDemandSrc) {
+                    img.dataset.retried = 'true';
+                    img.src = onDemandSrc;
+                  } else {
+                    img.style.display = 'none';
+                  }
+                }}
+              />
             </div>
             <div className="flex items-center">
                 <span className="break-all whitespace-normal">{file.name}</span>
@@ -146,22 +168,6 @@ export default function OrderDetails() {
         );
     }
     
-    // Check if image
-    const isImage = file.name.match(/\.(jpg|jpeg|png|gif|webp)$/i);
-    
-    if (isImage) {
-      return (
-        <div className="flex items-center space-x-3">
-          <div className="h-10 w-10 bg-gray-100 rounded overflow-hidden flex-shrink-0 border border-gray-200">
-            <img src={file.url} alt={file.name} className="h-full w-full object-cover" loading="lazy" decoding="async" />
-          </div>
-          <div className="flex items-center">
-            <span className="break-all whitespace-normal">{file.name}</span>
-            {qtyBadge}
-          </div>
-        </div>
-      );
-    }
     return (
         <div className="flex items-center">
             <span className="break-all whitespace-normal">{file.name}</span>

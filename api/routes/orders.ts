@@ -8,6 +8,22 @@ import fs from 'fs-extra';
 
 const router = Router();
 
+// Schema-Check & statische Statements nur EINMAL beim Start kompilieren
+// (zuvor lief PRAGMA table_info + prepare bei JEDEM /api/orders-Request).
+const DTF_JOBS_HAS_CREATED_AT = (db.prepare('PRAGMA table_info(dtf_jobs)').all() as any[])
+  .some((col: any) => col.name === 'created_at');
+const DTF_JOBS_SELECT = db.prepare(`SELECT id${DTF_JOBS_HAS_CREATED_AT ? ', created_at' : ''}, order_ids_json FROM dtf_jobs`);
+const DTF_FILES_SELECT = db.prepare(`
+  SELECT order_id, MIN(created_at) as first_date
+  FROM files
+  WHERE order_id IS NOT NULL
+    AND (type = 'dtf' OR type = 'print')
+    AND COALESCE(print_status, 'pending') IN ('ordered', 'completed')
+  GROUP BY order_id
+`);
+const ORDER_SET_DTF_PRINTED = db.prepare('UPDATE orders SET dtf_printed_at = ? WHERE id = ? AND dtf_printed_at IS NULL');
+const ORDER_RESET_DTF_PRINTED = db.prepare('UPDATE orders SET dtf_printed_at = NULL WHERE id = ?');
+
 // Vorkasse-/Überweisungsaufträge gelten erst nach Zahlungseingang als bezahlt.
 const isVorkasseUnpaidRow = (row: { payment_method?: string | null; payment_status?: string | null }) => {
   const method = String(row?.payment_method || '').toLowerCase().trim();
@@ -57,14 +73,11 @@ router.get('/', (req: Request, res: Response) => {
   // => Live berechnen + in DB persistieren, damit nächstes Mal schnell!
   // ======================================================
   try {
-    const dtfJobsCols = db.prepare("PRAGMA table_info(dtf_jobs)").all() as any[];
-    const hasJobsCreatedAt = dtfJobsCols.some(col => col.name === 'created_at');
-
     // --- Quelle 1: dtf_jobs.order_ids_json (Bögen generiert) ---
-    const jobs = db.prepare(`SELECT id${hasJobsCreatedAt ? ', created_at' : ''}, order_ids_json FROM dtf_jobs`).all() as any[];
+    const jobs = DTF_JOBS_SELECT.all() as any[];
     const jobOrderTs: Record<string, string> = {};
     for (const job of jobs) {
-      let jobTs = hasJobsCreatedAt ? job.created_at : null;
+      let jobTs = DTF_JOBS_HAS_CREATED_AT ? job.created_at : null;
       if (!jobTs) {
         const m = /(\d{10})/.exec(job.id || '');
         jobTs = m ? new Date(Number(m[1]) * 1000).toISOString() : new Date().toISOString();
@@ -86,14 +99,7 @@ router.get('/', (req: Request, res: Response) => {
     //            Pending Dateien (rotes Symbol) = noch NICHT gedruckt!
     const fileOrderTs: Record<string, string> = {};
     try {
-      const fileRows = db.prepare(`
-        SELECT order_id, MIN(created_at) as first_date
-        FROM files
-        WHERE order_id IS NOT NULL
-          AND (type = 'dtf' OR type = 'print')
-          AND COALESCE(print_status, 'pending') IN ('ordered', 'completed')
-        GROUP BY order_id
-      `).all() as any[];
+      const fileRows = DTF_FILES_SELECT.all() as any[];
       for (const fr of fileRows) {
         if (fr.order_id && fr.first_date) fileOrderTs[fr.order_id] = fr.first_date;
       }
@@ -104,12 +110,12 @@ router.get('/', (req: Request, res: Response) => {
     const jsonFileOrderTs: Record<string, string> = {};
 
     // --- Jetzt: NULL Orders berechnen + bulk update! ---
-    const updateStmt = db.prepare(`UPDATE orders SET dtf_printed_at = ? WHERE id = ? AND dtf_printed_at IS NULL`);
+    const updateStmt = ORDER_SET_DTF_PRINTED;
     const orderIdsToUpdate: Array<[string, string]> = [];
     // --- 🔥 ZUSATZ: Bereits falsch gesetzte dtf_printed_at (alte Retro-Fills) WIEDER RÜCKGÄNGIG machen!
     //    Wenn eine Order aktuell ein dtf_printed_at hat, aber
     //    KEIN dtf_job referenziert UND KEINE ordered/completed Druckdatei hat → auf NULL setzen!
-    const resetStmt = db.prepare(`UPDATE orders SET dtf_printed_at = NULL WHERE id = ?`);
+    const resetStmt = ORDER_RESET_DTF_PRINTED;
     const orderIdsToReset: string[] = [];
 
     const orders = rows.map((row: any) => {

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import path from 'path';
 import fs from 'fs-extra';
-import { PDFDocument, PDFPage, degrees, PDFOperator } from 'pdf-lib';
+import { PDFDocument, PDFPage, PDFEmbeddedPage, degrees, PDFOperator } from 'pdf-lib';
 import potpack from 'potpack'; 
 import { UPLOAD_DIR } from './upload.js';
 import db from '../db.js';
@@ -12,6 +12,28 @@ import crypto from 'crypto';
 const execFileAsync = promisify(execFile);
 
 const router = Router();
+
+// DTF-Generierung ist CPU-/Speicher-intensiv (pdf-lib + poppler) und läuft im Hintergrund
+// auf demselben Node-Thread wie der Rest der App. Damit sich mehrere Jobs (z. B. durch
+// Doppelklick/Retry) nicht gegenseitig die Ressourcen wegnehmen und den Event-Loop
+// blockieren, werden Jobs strikt NACHEINANDER abgearbeitet (Warteschlange statt Parallel).
+let dtfQueue: Promise<void> = Promise.resolve();
+const enqueueDtfGeneration = (
+    jobId: string,
+    cfg: { rollWidthMm: number; rollLengthMm: number; paddingMm: number },
+    requestedFiles: JobFileMeta[]
+) => {
+    dtfQueue = dtfQueue
+        .then(() => runDtfGeneration(jobId, cfg, requestedFiles))
+        .catch((e) => console.error(`DTF Queue Fehler (Job ${jobId}):`, e));
+};
+
+// Timeout für externe Konverter (pdftocairo/pdftoppm): ein hängender Prozess darf den
+// gesamten Job nicht dauerhaft blockieren.
+const THUMB_TIMEOUT_MS = 60_000;
+// Gibt den Event-Loop kurz frei, damit laufende Requests (Manager + Shops) während der
+// schweren Generierung nicht komplett blockiert werden.
+const yieldToEventLoop = () => new Promise<void>(resolve => setImmediate(resolve));
 
 // Vorkasse-/Überweisungsaufträge gelten erst nach Zahlungseingang als bezahlt.
 const isVorkasseUnpaidRow = (row: { payment_method?: string | null; payment_status?: string | null }) => {
@@ -495,7 +517,7 @@ router.post('/generate', async (req: Request, res: Response) => {
 
         res.status(202).json({ success: true, jobId, status: 'processing' });
 
-        void runDtfGeneration(jobId, { rollWidthMm, rollLengthMm, paddingMm }, requestedFiles);
+        enqueueDtfGeneration(jobId, { rollWidthMm, rollLengthMm, paddingMm }, requestedFiles);
     } catch (error: any) {
         console.error('DTF Generation Error:', error);
         res.status(500).json({ success: false, error: 'Internal Server Error' });
@@ -551,6 +573,8 @@ async function runDtfGeneration(
             }
 
             try {
+                // Event-Loop freigeben, bevor die synchron-lastige PDF-Verarbeitung startet.
+                await yieldToEventLoop();
                 const fileBuffer = await fs.readFile(filePath);
                 let width = 0;
                 let height = 0;
@@ -830,7 +854,7 @@ async function runDtfGeneration(
                     '-transp',
                     pdfPath,
                     thumbRoot
-                ]);
+                ], { timeout: THUMB_TIMEOUT_MS, killSignal: 'SIGKILL' });
                 return;
             } catch {}
 
@@ -841,7 +865,7 @@ async function runDtfGeneration(
                     '-scale-to', String(scaleTo),
                     pdfPath,
                     thumbRoot
-                ]);
+                ], { timeout: THUMB_TIMEOUT_MS, killSignal: 'SIGKILL' });
             } catch (e) {
                 console.error('Failed to generate thumbnail for output PDF:', e);
             }
@@ -870,13 +894,20 @@ async function runDtfGeneration(
             const placements: any[] = [];
             let usedArtworkArea = 0;
             
+            const embeddedBySource = new Map<number, PDFEmbeddedPage>();
             for (const item of pageItems) {
                 if (item.sourceIndex === undefined || item.x === undefined || item.y === undefined) continue;
                 
                 const source = sourceDocs[item.sourceIndex];
-                
-                // Embed page
-                const [embeddedPage] = await outputPdf.embedPages(source.pdf.getPages().slice(0, 1));
+
+                // Quelle nur EINMAL pro Ausgabe-PDF einbetten und die eingebettete Seite für
+                // alle weiteren Platzierungen wiederverwenden (spart massiv CPU und Dateigröße).
+                let embeddedPage = embeddedBySource.get(item.sourceIndex);
+                if (!embeddedPage) {
+                    const [firstEmbedded] = await outputPdf.embedPages(source.pdf.getPages().slice(0, 1));
+                    embeddedPage = firstEmbedded;
+                    embeddedBySource.set(item.sourceIndex, firstEmbedded);
+                }
                 
                 // Position:
                 // PDF Origin is Bottom-Left.
@@ -935,8 +966,13 @@ async function runDtfGeneration(
             
             generatedUrls.push(`/uploads/${outputFilename}`);
             
-            await generateThumbnail(outputPath, outputFilename, 300, '_thumb');
-            await generateThumbnail(outputPath, outputFilename, 1100, '_thumb_lg');
+            await Promise.all([
+                generateThumbnail(outputPath, outputFilename, 300, '_thumb'),
+                generateThumbnail(outputPath, outputFilename, 1100, '_thumb_lg')
+            ]);
+
+            // Event-Loop freigeben, damit Manager/Shops zwischen den Seiten bedient werden.
+            await yieldToEventLoop();
 
             const sheetArea = pageWidth * pageHeight;
             jobPages.push({

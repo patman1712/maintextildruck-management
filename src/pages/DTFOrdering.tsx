@@ -1097,9 +1097,13 @@ export default function DTFOrdering() {
                                             <div key={file.id || fIdx} className="flex items-center justify-between p-1.5 rounded hover:bg-white/60 border border-transparent hover:border-gray-100 transition-all text-xs group">
                                                 <div className="flex items-center min-w-0 gap-2">
                                                     <div className="w-8 h-8 rounded bg-gray-100 flex items-center justify-center shrink-0 overflow-hidden border border-gray-200">
-                                                        {file.thumbnail || file.url ? (
-                                                            <img src={file.thumbnail || file.url} className="w-full h-full object-contain" />
-                                                        ) : <FileText size={14} className="text-gray-400" />}
+                                                        {(() => {
+                                                            const pdf = !!file.url && /\.pdf$/i.test(file.name || file.url);
+                                                            const src = file.thumbnail || (pdf ? `/api/upload/thumb?url=${encodeURIComponent(file.url)}` : file.url);
+                                                            return src
+                                                                ? <img src={src} className="w-full h-full object-contain" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
+                                                                : <FileText size={14} className="text-gray-400" />;
+                                                        })()}
                                                     </div>
                                                     <div className="min-w-0">
                                                         <p className="font-medium text-gray-700 break-all whitespace-normal">{file.name}</p>
@@ -1170,7 +1174,8 @@ export default function DTFOrdering() {
                     ) : (
                         selectedFiles.map((file) => {
                             // Match logic from CustomerDetails: try thumbnail, else url (for images or browser-supported formats)
-                            const displayThumb = file.thumbnail || file.url;
+                            // PDFs: On-Demand-Thumbnail, da PDFs nicht direkt in <img> gerendert werden können.
+                            const displayThumb = file.thumbnail || (/\.pdf$/i.test(file.name || file.url || '') && file.url ? `/api/upload/thumb?url=${encodeURIComponent(file.url)}` : file.url);
                             return (
                                 <div key={file.id} className="flex items-center bg-white border border-gray-200 p-2 rounded hover:border-red-200 transition-colors">
                                     <div className="h-12 w-12 bg-gray-100 rounded overflow-hidden shrink-0 border border-gray-100 flex items-center justify-center relative">
@@ -1511,7 +1516,8 @@ export default function DTFOrdering() {
                                 const isSelected = selectedFiles.some(f => f.url === file.url && f.orderId === file.orderId);
                                 const queuedEntry = (dtfQueueOrder?.files || []).find((q: any) => q.url === file.url);
                                 const isQueued = Boolean(queuedEntry);
-                                const displayThumb = file.thumbnail || file.url;
+                                // PDFs: On-Demand-Thumbnail als Fallback (PDFs rendern nicht direkt in <img>).
+                                const displayThumb = file.thumbnail || (/\.pdf$/i.test(file.name || file.url || '') && file.url ? `/api/upload/thumb?url=${encodeURIComponent(file.url)}` : file.url);
                                 
                                 return (
                                     <div 
