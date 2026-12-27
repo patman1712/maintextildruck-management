@@ -19,8 +19,17 @@ type SyncImageProgress = {
     result?: any;
 };
 const syncImageProgress = new Map<string, SyncImageProgress>();
+const SYNC_IMAGE_PROGRESS_TTL_MS = 30 * 60 * 1000;
 
 function updateSyncImageProgress(key: string, progress: Omit<SyncImageProgress, 'updatedAt'>) {
+    // Abgelaufene Einträge gelegentlich entfernen, damit die Map bei langer
+    // Laufzeit nicht unbegrenzt wächst (Einträge werden sonst nur beim Abruf gelöscht).
+    if (syncImageProgress.size > 200) {
+        const cutoff = Date.now() - SYNC_IMAGE_PROGRESS_TTL_MS;
+        for (const [existingKey, value] of syncImageProgress) {
+            if (value.updatedAt < cutoff) syncImageProgress.delete(existingKey);
+        }
+    }
     syncImageProgress.set(key, { ...progress, updatedAt: Date.now() });
 }
 
@@ -1444,7 +1453,7 @@ router.get('/products/:customerId', async (req: Request, res: Response) => {
 router.get('/sync-images/:customerId/progress/:progressId', (req: Request, res: Response) => {
     const key = `${req.params.customerId}:${req.params.progressId}`;
     const progress = syncImageProgress.get(key);
-    if (!progress || Date.now() - progress.updatedAt > 30 * 60 * 1000) {
+    if (!progress || Date.now() - progress.updatedAt > SYNC_IMAGE_PROGRESS_TTL_MS) {
         syncImageProgress.delete(key);
         return res.status(404).json({ success: false, error: 'Fortschritt nicht mehr verfügbar' });
     }

@@ -827,6 +827,18 @@ router.post('/:id/voucher/validate', (req, res) => {
 const contactRateLimit = new Map<string, number>();
 const CONTACT_RATE_LIMIT_MS = 30 * 1000;
 
+/**
+ * Entfernt abgelaufene Rate-Limit-Einträge, damit die Map bei langer Laufzeit
+ * nicht unbegrenzt wächst (ein Eintrag pro jemals gesehener IP-Adresse).
+ */
+function pruneContactRateLimit(): void {
+  if (contactRateLimit.size < 500) return;
+  const cutoff = Date.now() - CONTACT_RATE_LIMIT_MS;
+  for (const [key, timestamp] of contactRateLimit) {
+    if (timestamp < cutoff) contactRateLimit.delete(key);
+  }
+}
+
 router.post('/:id/contact', async (req, res) => {
   try {
     const { id } = req.params;
@@ -896,6 +908,7 @@ router.post('/:id/contact', async (req, res) => {
       return res.status(500).json({ success: false, error: 'Die Nachricht konnte nicht versendet werden. Bitte später erneut versuchen.' });
     }
 
+    pruneContactRateLimit();
     contactRateLimit.set(ip, Date.now());
     res.json({ success: true, data: { recipient } });
   } catch (error: any) {

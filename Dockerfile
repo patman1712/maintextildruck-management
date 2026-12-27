@@ -19,6 +19,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils &
 COPY --from=builder /app /app
 
 ENV NODE_ENV=production
-ENV NODE_OPTIONS="--max-old-space-size=512 --expose-gc"
+ENV NODE_OPTIONS="--max-old-space-size=1024 --expose-gc"
 
 CMD ["npm", "run", "start"]
