@@ -56,4 +56,20 @@ process.on('SIGINT', () => {
   shutdown(0, 'SIGINT');
 });
 
+/**
+ * Speicher-Wächter: Bei schleichendem Speicherwachstum (Symptom "Server wird
+ * alle 1–2 Tage unerreichbar") rechtzeitig sauber neu starten, BEVOR der
+ * Container das Limit erreicht und den Prozess hart abschießt. Ein geplanter
+ * Neustart ist für die Onlineshops deutlich unkritischer als ein OOM-Kill.
+ */
+const MEMORY_RESTART_MB = 1300; // Container-Limit ist 1536 MB → Puffer lassen
+const memoryWatchdog = setInterval(() => {
+  const rssMb = process.memoryUsage().rss / (1024 * 1024);
+  if (rssMb > MEMORY_RESTART_MB) {
+    console.error(`[Memory] RSS ${rssMb.toFixed(0)} MB überschreitet ${MEMORY_RESTART_MB} MB – sauberer Neustart zur Stabilisierung`);
+    shutdown(1, 'Memory-Wächter');
+  }
+}, 60 * 1000);
+memoryWatchdog.unref();
+
 export default app;
